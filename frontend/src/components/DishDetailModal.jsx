@@ -206,18 +206,18 @@ export default function DishDetailModal({ dish, slotTitle, onClose, onBlacklistD
                 <button
                   type="button"
                   onClick={() => {
-                    onBlacklistDish(dish.id, '老婆/丈母娘筛选不喜欢');
+                    onBlacklistDish(dish, '老婆孕期闻不惯/不爱吃');
                     onClose();
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition-colors cursor-pointer"
                 >
                   <Ban className="w-3.5 h-3.5" />
-                  <span>不爱吃·拉黑并换菜</span>
+                  <span>不爱吃·拉黑菜/食材</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    onBlacklistDish(dish.id, '阿姨做得不好吃');
+                    onBlacklistDish(dish, '阿姨做得不好吃');
                     onClose();
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-stone-100 hover:bg-stone-800 text-stone-600 hover:text-white transition-colors cursor-pointer"

@@ -12,6 +12,8 @@ import {
   AlertCircle,
   ShoppingCart,
   ChefHat,
+  Refrigerator,
+  Clock,
   ChevronsDownUp,
   ChevronsUpDown,
   ChevronDown,
@@ -24,6 +26,8 @@ import {
   createCustomDish,
   updateDish,
   setDishBlacklist,
+  setIngredientBlacklist,
+  syncFridgeInventory,
   regenerateWeeklyPlan,
   syncLockedSlots,
   swapDishSlot,
@@ -41,21 +45,73 @@ import DishSlotCard from './components/DishSlotCard';
 import DishDetailModal from './components/DishDetailModal';
 import DishPickerModal from './components/DishPickerModal';
 import ShoppingChecklist from './components/ShoppingChecklist';
-import DishLibraryManager from './components/DishLibraryManager';
+import DishLibraryManager, {
+  getDishMatchedBlacklistedIngredients
+} from './components/DishLibraryManager';
+import FridgeInventoryMode from './components/FridgeInventoryMode';
+import BlacklistConfirmModal from './components/BlacklistConfirmModal';
 
 const LOCK_STORAGE_KEY = 'pregnancy_meal_planner_locked_slots_v2';
 const CUSTOM_DISHES_STORAGE_KEY = 'pregnancy_meal_planner_custom_dishes_v1';
 const EDITED_DISHES_STORAGE_KEY = 'pregnancy_meal_planner_edited_dishes_v1';
 const BLACKLIST_STORAGE_KEY = 'pregnancy_meal_planner_blacklist_v1';
+const ING_BLACKLIST_STORAGE_KEY = 'pregnancy_meal_planner_ing_blacklist_v1';
+const FRIDGE_STORAGE_KEY = 'pregnancy_meal_planner_fridge_inventory_v1';
 const PLAN_CONFIG_STORAGE_KEY = 'pregnancy_meal_planner_day_config_v2';
 const CHECKED_ITEMS_STORAGE_KEY = 'pregnancy_meal_planner_checked_items_v2';
 
 const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
 const SLOT_KEYS = ['meat', 'semi', 'veg', 'soup'];
 
+const JS_DAY_META = [
+  { jsDay: 0, label: '星期日', short: '周日', weekdayKey: null, nextWeekdayKey: 'mon', nextWeekdayLabel: '周一' },
+  { jsDay: 1, label: '星期一', short: '周一', weekdayKey: 'mon', nextWeekdayKey: 'tue', nextWeekdayLabel: '周二' },
+  { jsDay: 2, label: '星期二', short: '周二', weekdayKey: 'tue', nextWeekdayKey: 'wed', nextWeekdayLabel: '周三' },
+  { jsDay: 3, label: '星期三', short: '周三', weekdayKey: 'wed', nextWeekdayKey: 'thu', nextWeekdayLabel: '周四' },
+  { jsDay: 4, label: '星期四', short: '周四', weekdayKey: 'thu', nextWeekdayKey: 'fri', nextWeekdayLabel: '周五' },
+  { jsDay: 5, label: '星期五', short: '周五', weekdayKey: 'fri', nextWeekdayKey: 'mon', nextWeekdayLabel: '下周一' },
+  { jsDay: 6, label: '星期六', short: '周六', weekdayKey: null, nextWeekdayKey: 'mon', nextWeekdayLabel: '周一' }
+];
+
 export default function App() {
-  // 顶部三大核心模块 Tab：'plan'（每周食谱一览） | 'shopping'（反推采购 Checklist） | 'library'（大厨美食库 & 黑名单）
+  // 顶部四大核心模块 Tab：'plan'（每周食谱） | 'fridge'（冰箱库存消耗模式） | 'shopping'（反推采购单） | 'library'（大厨美食库 & 黑名单）
   const [activeMainTab, setActiveMainTab] = useState('plan');
+
+  // 实时时间指针状态（每30秒自动刷新，实时显示今天是星期几 & 明天是星期几）
+  const [nowDate, setNowDate] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowDate(new Date());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const timePointer = useMemo(() => {
+    const todayJs = nowDate.getDay();
+    const tomorrowJs = (todayJs + 1) % 7;
+    const todayMeta = JS_DAY_META[todayJs] || JS_DAY_META[1];
+    const tomorrowMeta = JS_DAY_META[tomorrowJs] || JS_DAY_META[2];
+
+    const month = nowDate.getMonth() + 1;
+    const date = nowDate.getDate();
+    const hours = String(nowDate.getHours()).padStart(2, '0');
+    const minutes = String(nowDate.getMinutes()).padStart(2, '0');
+
+    return {
+      dateText: `${month}月${date}日`,
+      timeText: `${hours}:${minutes}`,
+      todayFullLabel: todayMeta.label,
+      todayLabel: todayMeta.short,
+      todayWeekdayKey: todayMeta.weekdayKey, // 'mon'~'fri' or null
+      tomorrowFullLabel: tomorrowMeta.label,
+      tomorrowLabel: tomorrowMeta.short,
+      tomorrowWeekdayKey: tomorrowMeta.weekdayKey, // 'mon'~'fri' or null
+      targetNextWeekdayKey: tomorrowMeta.weekdayKey || todayMeta.nextWeekdayKey || 'mon',
+      targetNextWeekdayLabel: tomorrowMeta.weekdayKey
+        ? tomorrowMeta.short
+        : todayMeta.nextWeekdayLabel || '周一'
+    };
+  }, [nowDate]);
 
   // 1. 本地自定义菜品
   const [customDishes, setCustomDishes] = useState(() => {
@@ -77,13 +133,33 @@ export default function App() {
     }
   });
 
-  // 3. 黑名单字典 Map: { "dish-04": { dishId, dishName, reason, blacklistedAt } }
+  // 3. 菜品黑名单字典 Map: { "dish-04": { dishId, dishName, reason, blacklistedAt } }
   const [blacklistMap, setBlacklistMap] = useState(() => {
     try {
       const saved = localStorage.getItem(BLACKLIST_STORAGE_KEY);
       return saved ? JSON.parse(saved) : {};
     } catch {
       return {};
+    }
+  });
+
+  // 3.5 食材级黑名单字典 Map: { "猪肝": { name: "猪肝", reason, sourceDishName, blacklistedAt } }
+  const [ingredientBlacklistMap, setIngredientBlacklistMap] = useState(() => {
+    try {
+      const saved = localStorage.getItem(ING_BLACKLIST_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  // 3.8 冰箱库存列表 Array: [{ id, name, category, amount, unit, store, addedAt }]
+  const [fridgeInventory, setFridgeInventory] = useState(() => {
+    try {
+      const saved = localStorage.getItem(FRIDGE_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
     }
   });
 
@@ -103,7 +179,23 @@ export default function App() {
     }
   }, [blacklistMap]);
 
-  // 合成全量菜品库（含编辑覆写）以及排除黑名单后的可用菜品库
+  useEffect(() => {
+    try {
+      localStorage.setItem(ING_BLACKLIST_STORAGE_KEY, JSON.stringify(ingredientBlacklistMap));
+    } catch {
+      // ignore
+    }
+  }, [ingredientBlacklistMap]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FRIDGE_STORAGE_KEY, JSON.stringify(fridgeInventory));
+    } catch {
+      // ignore
+    }
+  }, [fridgeInventory]);
+
+  // 合成全量菜品库（含编辑覆写）以及排除【菜品黑名单 + 食材黑名单】后的可用菜品库
   const allDishesWithEdits = useMemo(() => {
     const base = [...SEED_DISHES_28, ...customDishes];
     const map = new Map();
@@ -115,9 +207,13 @@ export default function App() {
   }, [customDishes, editedDishesMap]);
 
   const activeAvailableDishes = useMemo(() => {
-    const filtered = allDishesWithEdits.filter((d) => !blacklistMap[d.id]);
+    const filtered = allDishesWithEdits.filter(
+      (d) =>
+        !blacklistMap[d.id] &&
+        getDishMatchedBlacklistedIngredients(d, ingredientBlacklistMap).length === 0
+    );
     return filtered.length >= 4 ? filtered : allDishesWithEdits;
-  }, [allDishesWithEdits, blacklistMap]);
+  }, [allDishesWithEdits, blacklistMap, ingredientBlacklistMap]);
 
   // 4. 周一至周五「一荤·一半荤·一素·一汤」食谱计划状态
   const [plan, setPlan] = useState(() => {
@@ -167,6 +263,7 @@ export default function App() {
   const [expandedDayTips, setExpandedDayTips] = useState({}); // 每日底部“一次做饭管两顿”折叠状态
   const [detailModal, setDetailModal] = useState(null);
   const [pickerContext, setPickerContext] = useState(null);
+  const [blacklistModalState, setBlacklistModalState] = useState(null); // { dish, initialReason }
 
   // 锁定的餐次槽位 Map: { "mon:meat": true, "wed:soup": true }
   const [lockedSlots, setLockedSlots] = useState(() => {
@@ -210,7 +307,7 @@ export default function App() {
 
   const lastCloudUpdatedAtRef = useRef(null);
 
-  // 与云端后端接口同步食谱、菜谱库、锁菜、黑名单和采购勾选状态（支持多部手机实时协同）
+  // 与云端后端接口同步食谱、菜谱库、锁菜、菜品/食材黑名单、冰箱库存和采购勾选状态（支持多部手机实时协同）
   const pullCloudState = useCallback(
     async (force = false) => {
       try {
@@ -227,6 +324,11 @@ export default function App() {
         const nextCustom = Array.isArray(stateRes.customDishes) ? stateRes.customDishes : [];
         const nextEdits = stateRes.editedDishesMap && typeof stateRes.editedDishesMap === 'object' ? stateRes.editedDishesMap : {};
         const nextBlacklist = stateRes.blacklistMap && typeof stateRes.blacklistMap === 'object' ? stateRes.blacklistMap : {};
+        const nextIngBlacklist =
+          stateRes.ingredientBlacklist && typeof stateRes.ingredientBlacklist === 'object'
+            ? stateRes.ingredientBlacklist
+            : {};
+        const nextFridge = Array.isArray(stateRes.fridgeInventory) ? stateRes.fridgeInventory : [];
         const nextLocks = stateRes.lockedSlots && typeof stateRes.lockedSlots === 'object' ? stateRes.lockedSlots : {};
         const nextChecked = stateRes.checkedItems && typeof stateRes.checkedItems === 'object' ? stateRes.checkedItems : {};
 
@@ -238,6 +340,8 @@ export default function App() {
         }
         setEditedDishesMap(nextEdits);
         setBlacklistMap(nextBlacklist);
+        setIngredientBlacklistMap(nextIngBlacklist);
+        setFridgeInventory(nextFridge);
         setLockedSlots(nextLocks);
         setCheckedItemsMap(nextChecked);
 
@@ -389,7 +493,7 @@ export default function App() {
     showToast('已重置全部采购勾选状态');
   };
 
-  // 本地 + 后端双同步：指定替换或随机同类别换一换（自动排除黑名单菜品）
+  // 本地 + 后端双同步：指定替换或随机同类别换一换（自动排除菜品黑名单与忌口食材黑名单）
   const applyLocalSwap = useCallback(
     ({ dayIndex, dayKey, mealKey, targetDishId, dishesPool = activeAvailableDishes }) => {
       const currentDays = plan.days.map((d) => ({
@@ -412,7 +516,11 @@ export default function App() {
         chosenDish = allDishesWithEdits.find((d) => d.id === targetDishId);
       } else {
         const sameSlotPool = dishesPool.filter(
-          (d) => d.slotType === mealKey && d.id !== currentId && !blacklistMap[d.id]
+          (d) =>
+            d.slotType === mealKey &&
+            d.id !== currentId &&
+            !blacklistMap[d.id] &&
+            getDishMatchedBlacklistedIngredients(d, ingredientBlacklistMap).length === 0
         );
         chosenDish =
           sameSlotPool[Math.floor(Math.random() * sameSlotPool.length)] || dishesPool[0];
@@ -424,7 +532,14 @@ export default function App() {
       persistLocalPlan(nextPlan);
       return chosenDish;
     },
-    [activeAvailableDishes, allDishesWithEdits, blacklistMap, persistLocalPlan, plan]
+    [
+      activeAvailableDishes,
+      allDishesWithEdits,
+      blacklistMap,
+      ingredientBlacklistMap,
+      persistLocalPlan,
+      plan
+    ]
   );
 
   // 单菜“换一换”或从弹窗自选替换
@@ -439,23 +554,30 @@ export default function App() {
     try {
       const chosen = applyLocalSwap({ dayIndex, dayKey, mealKey, targetDishId });
 
-      await swapDishSlot({
+      const res = await swapDishSlot({
         dayIndex,
         dayKey,
         mealKey,
         targetDishId: chosen?.id || targetDishId
       }).catch(() => null);
+      if (res?.updatedAt) {
+        lastCloudUpdatedAtRef.current = res.updatedAt;
+      }
 
       if (chosen) {
-        showToast(`已将${dayLabel}更换为「${chosen.name}」，采购清单已同步更新`);
+        showToast(`已将${dayLabel}更换为「${chosen.name}」，营养与采购清单已同步更新`);
       }
     } finally {
       setSwappingSlotKey(null);
     }
   };
 
-  // 将菜品移入黑名单（老婆/丈母娘不喜欢，或阿姨做得不好吃），若当前周计划正使用该菜则立即自动替换为同类别好菜
-  const handleBlacklistDish = async (dishId, reason = '老婆/丈母娘筛选不喜欢') => {
+  // 将菜品移入黑名单（支持同时传入 rejectedIngredients 拒绝该菜品中的食材），并自动替换受影响餐次
+  const handleBlacklistDish = async (
+    dishId,
+    reason = '老婆/丈母娘筛选不喜欢',
+    rejectedIngredients = []
+  ) => {
     const dishObj = allDishesWithEdits.find((d) => d.id === dishId);
     const nextBlacklist = {
       ...blacklistMap,
@@ -463,19 +585,50 @@ export default function App() {
         dishId,
         dishName: dishObj?.name || dishId,
         reason,
+        rejectedIngredients,
         blacklistedAt: new Date().toISOString()
       }
     };
     setBlacklistMap(nextBlacklist);
 
-    // 检查当前周一至周五是否有这道被拉黑的菜，如果有则立即替换为同类别未拉黑菜品
-    const nextAvail = allDishesWithEdits.filter((d) => !nextBlacklist[d.id]);
+    const nextIngBlacklist = { ...ingredientBlacklistMap };
+    if (Array.isArray(rejectedIngredients) && rejectedIngredients.length > 0) {
+      rejectedIngredients.forEach((ingName) => {
+        const clean = String(ingName || '').trim();
+        if (clean) {
+          nextIngBlacklist[clean] = {
+            name: clean,
+            reason: `${reason}（来自拒绝菜品：${dishObj?.name || dishId}）`,
+            sourceDishId: dishId,
+            sourceDishName: dishObj?.name || '',
+            blacklistedAt: new Date().toISOString()
+          };
+        }
+      });
+      setIngredientBlacklistMap(nextIngBlacklist);
+    }
+
+    // 检查当前周一至周五是否有被拉黑的菜或包含被拒食材的菜，如有则立即替换为同类别未拉黑好菜
+    const nextAvail = allDishesWithEdits.filter(
+      (d) =>
+        !nextBlacklist[d.id] &&
+        getDishMatchedBlacklistedIngredients(d, nextIngBlacklist).length === 0
+    );
+    const dishById = new Map(allDishesWithEdits.map((d) => [d.id, d]));
+
     const currentDays = plan.days.map((d) => {
       const updatedMeals = { ...d.meals };
       SLOT_KEYS.forEach((slotKey) => {
-        if (updatedMeals[slotKey] === dishId) {
+        const curId = updatedMeals[slotKey];
+        const curDish = dishById.get(curId);
+        const isBlocked =
+          curId === dishId ||
+          Boolean(nextBlacklist[curId]) ||
+          getDishMatchedBlacklistedIngredients(curDish, nextIngBlacklist).length > 0;
+
+        if (isBlocked) {
           const candidates = nextAvail.filter(
-            (cand) => cand.slotType === slotKey && cand.id !== dishId
+            (cand) => cand.slotType === slotKey && cand.id !== curId
           );
           const rep =
             candidates[Math.floor(Math.random() * candidates.length)] || nextAvail[0];
@@ -495,8 +648,23 @@ export default function App() {
     const nextPlan = buildHydratedPlanFromConfig(currentDays, allDishesWithEdits);
     persistLocalPlan(nextPlan);
 
-    await setDishBlacklist({ dishId, reason, blacklisted: true }).catch(() => null);
-    showToast(`已将「${dishObj?.name || ''}」移入黑名单（${reason}），并自动替换同类别新菜`);
+    const res = await setDishBlacklist({
+      dishId,
+      reason,
+      blacklisted: true,
+      rejectedIngredients
+    }).catch(() => null);
+    if (res?.updatedAt) {
+      lastCloudUpdatedAtRef.current = res.updatedAt;
+    }
+
+    if (rejectedIngredients.length > 0) {
+      showToast(
+        `已拉黑「${dishObj?.name || ''}」并永久拒吃食材【${rejectedIngredients.join('、')}】，含该食材的菜已不再推荐`
+      );
+    } else {
+      showToast(`已将「${dishObj?.name || ''}」移入黑名单（${reason}），并自动替换同类别新菜`);
+    }
   };
 
   // 从黑名单恢复菜品
@@ -507,8 +675,94 @@ export default function App() {
       delete updated[dishId];
       return updated;
     });
-    await setDishBlacklist({ dishId, blacklisted: false }).catch(() => null);
+    const res = await setDishBlacklist({ dishId, blacklisted: false }).catch(() => null);
+    if (res?.updatedAt) {
+      lastCloudUpdatedAtRef.current = res.updatedAt;
+    }
     showToast(`已将「${dishObj?.name || ''}」从黑名单恢复至可用美食库`);
+  };
+
+  // 手动新增忌口食材黑名单
+  const handleAddIngredientBlacklist = async ({ ingredientName, reason }) => {
+    const clean = String(ingredientName || '').trim();
+    if (!clean) return;
+    const nextIngBlacklist = {
+      ...ingredientBlacklistMap,
+      [clean]: {
+        name: clean,
+        reason: reason || '孕期闻不惯/家人忌口',
+        blacklistedAt: new Date().toISOString()
+      }
+    };
+    setIngredientBlacklistMap(nextIngBlacklist);
+
+    // 自动替换当前周食谱中含有该忌口食材的菜
+    const nextAvail = allDishesWithEdits.filter(
+      (d) =>
+        !blacklistMap[d.id] &&
+        getDishMatchedBlacklistedIngredients(d, nextIngBlacklist).length === 0
+    );
+    const dishById = new Map(allDishesWithEdits.map((d) => [d.id, d]));
+
+    const currentDays = plan.days.map((d) => {
+      const updatedMeals = { ...d.meals };
+      SLOT_KEYS.forEach((slotKey) => {
+        const curId = updatedMeals[slotKey];
+        const curDish = dishById.get(curId);
+        if (getDishMatchedBlacklistedIngredients(curDish, nextIngBlacklist).length > 0) {
+          const candidates = nextAvail.filter((cand) => cand.slotType === slotKey);
+          const rep =
+            candidates[Math.floor(Math.random() * candidates.length)] || nextAvail[0];
+          if (rep) {
+            updatedMeals[slotKey] = rep.id;
+          }
+        }
+      });
+      return {
+        dayIndex: d.dayIndex,
+        dayKey: d.dayKey,
+        dayLabel: d.dayLabel,
+        meals: updatedMeals
+      };
+    });
+
+    persistLocalPlan(buildHydratedPlanFromConfig(currentDays, allDishesWithEdits));
+
+    const res = await setIngredientBlacklist({
+      ingredientName: clean,
+      reason,
+      blacklisted: true
+    }).catch(() => null);
+    if (res?.updatedAt) {
+      lastCloudUpdatedAtRef.current = res.updatedAt;
+    }
+    showToast(`已将食材「${clean}」加入忌口黑名单，所有含该食材的菜品已自动屏蔽`);
+  };
+
+  // 从忌口食材黑名单中恢复某食材
+  const handleRestoreIngredientBlacklist = async (ingredientName) => {
+    setIngredientBlacklistMap((prev) => {
+      const updated = { ...prev };
+      delete updated[ingredientName];
+      return updated;
+    });
+    const res = await setIngredientBlacklist({
+      ingredientName,
+      blacklisted: false
+    }).catch(() => null);
+    if (res?.updatedAt) {
+      lastCloudUpdatedAtRef.current = res.updatedAt;
+    }
+    showToast(`已将食材「${ingredientName}」从黑名单移除`);
+  };
+
+  // 更新冰箱库存并同步云端
+  const handleUpdateFridgeInventory = async (nextList) => {
+    setFridgeInventory(nextList);
+    const res = await syncFridgeInventory(nextList).catch(() => null);
+    if (res?.updatedAt) {
+      lastCloudUpdatedAtRef.current = res.updatedAt;
+    }
   };
 
   // 在大厨美食库中在线编辑保存菜品
@@ -749,12 +1003,17 @@ export default function App() {
                   <span className="text-xs font-semibold text-[#5A5853] hidden sm:inline">
                     · 江浙沪孕期营养与鲜配灵感
                   </span>
-                  <span className="hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gradient-to-r from-[#FFF3E6] via-[#FFF0F5] to-[#EEF6FF] text-[#C84332] border border-[#FAD4C8]">
-                    一荤 · 一半荤 · 一素 · 一汤
+                  {/* 实时星期几时间指针胶囊 */}
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-gradient-to-r from-[#ECFDF5] via-[#F0F9FF] to-[#FFFBEB] text-[#0F766E] border border-[#99F6E4] shadow-2xs">
+                    <Clock className="w-3 h-3 text-[#0D9488]" />
+                    <span>
+                      今天：{timePointer.todayFullLabel} · 明天：{timePointer.tomorrowFullLabel}（
+                      {timePointer.dateText} {timePointer.timeText}）
+                    </span>
                   </span>
                 </div>
                 <p className="text-[11px] text-[#78756E] mt-0.5">
-                  肉禽优先山姆 · 盒马T-1买鲜菜 · 家人审菜替换 · 大厨美食库
+                  肉禽优先山姆 · 盒马T-1买鲜菜 · 冰箱库存消耗推荐 · 审菜/忌口食材黑名单
                 </p>
               </div>
             </div>
@@ -766,7 +1025,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveMainTab('plan')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   activeMainTab === 'plan'
                     ? 'bg-white text-[#D94840] shadow-[0_2px_8px_rgba(232,93,74,0.14)]'
                     : 'text-[#6E6A63] hover:text-[#1D1D1F]'
@@ -778,8 +1037,26 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setActiveMainTab('fridge')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeMainTab === 'fridge'
+                    ? 'bg-white text-[#0E7490] shadow-[0_2px_8px_rgba(6,182,212,0.16)]'
+                    : 'text-[#6E6A63] hover:text-[#1D1D1F]'
+                }`}
+              >
+                <Refrigerator className="w-3.5 h-3.5 text-[#06B6D4]" />
+                <span>冰箱库存消耗</span>
+                {fridgeInventory.length > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#ECFEFF] text-[#0E7490] font-bold">
+                    {fridgeInventory.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveMainTab('shopping')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   activeMainTab === 'shopping'
                     ? 'bg-white text-[#1D63B8] shadow-[0_2px_8px_rgba(59,130,246,0.14)]'
                     : 'text-[#6E6A63] hover:text-[#1D1D1F]'
@@ -795,7 +1072,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveMainTab('library')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   activeMainTab === 'library'
                     ? 'bg-white text-[#7C3AED] shadow-[0_2px_8px_rgba(124,58,237,0.14)]'
                     : 'text-[#6E6A63] hover:text-[#1D1D1F]'
@@ -803,9 +1080,9 @@ export default function App() {
               >
                 <ChefHat className="w-3.5 h-3.5 text-[#8B5CF6]" />
                 <span>大厨美食库</span>
-                {blacklistCount > 0 && (
+                {(blacklistCount > 0 || Object.keys(ingredientBlacklistMap).length > 0) && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#F3E8FF] text-[#7C3AED] font-bold">
-                    已筛除 {blacklistCount}
+                    屏蔽 {blacklistCount + Object.keys(ingredientBlacklistMap).length}
                   </span>
                 )}
               </button>
@@ -840,7 +1117,21 @@ export default function App() {
 
       {/* 主体内容容器 */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7">
-        {activeMainTab === 'shopping' ? (
+        {activeMainTab === 'fridge' ? (
+          <FridgeInventoryMode
+            fridgeInventory={fridgeInventory}
+            onUpdateFridgeInventory={handleUpdateFridgeInventory}
+            activeAvailableDishes={activeAvailableDishes}
+            weekdayDays={weekdayDays}
+            shoppingData={shoppingData}
+            checkedItemsMap={checkedItemsMap}
+            timePointer={timePointer}
+            onSwapDishToDay={handleSwapDish}
+            onCreateAndAssignDishToDay={handleCreateAndAssignCustomDish}
+            onOpenDetail={(dish, slotTitle) => setDetailModal({ dish, slotTitle })}
+            onToast={showToast}
+          />
+        ) : activeMainTab === 'shopping' ? (
           <ShoppingChecklist
             shoppingData={shoppingData}
             onToggleItem={handleToggleShoppingItem}
@@ -851,30 +1142,51 @@ export default function App() {
           <DishLibraryManager
             allDishes={allDishesWithEdits}
             blacklistMap={blacklistMap}
+            ingredientBlacklistMap={ingredientBlacklistMap}
             onUpdateDish={handleUpdateDishInLibrary}
             onCreateDish={handleCreateDishInLibrary}
             onBlacklistDish={handleBlacklistDish}
             onRestoreDish={handleRestoreDishFromBlacklist}
+            onAddIngredientBlacklist={handleAddIngredientBlacklist}
+            onRestoreIngredientBlacklist={handleRestoreIngredientBlacklist}
             onOpenDetail={(dish, slotTitle) => setDetailModal({ dish, slotTitle })}
           />
         ) : (
           <>
-            {/* Apple 2024 Let Loose 艺术标题区 */}
+            {/* Apple 2024 Let Loose 艺术标题区 + 实时今天/明天星期指针 */}
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#EAFAF1] via-[#FFF8E7] to-[#FFF0F5] border border-[#F3D8CE] text-[11px] font-bold text-[#C84332] mb-1.5">
-                  <Sparkles className="w-3 h-3 text-[#F59E0B]" />
-                  <span>2026 孕期膳食灵感 · 周一至周五</span>
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#EAFAF1] via-[#FFF8E7] to-[#FFF0F5] border border-[#F3D8CE] text-[11px] font-bold text-[#C84332]">
+                    <Sparkles className="w-3 h-3 text-[#F59E0B]" />
+                    <span>2026 孕期膳食灵感 · 周一至周五</span>
+                  </span>
+
+                  {/* 实时星期指针醒目提示条 */}
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[11px] font-bold shadow-2xs">
+                    <span>📍 今天是{timePointer.todayFullLabel}</span>
+                    <span className="text-[#94A3B8]">|</span>
+                    <span className="text-[#38BDF8]">⏭️ 明天是{timePointer.tomorrowFullLabel}</span>
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveMainTab('fridge')}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ECFEFF] hover:bg-[#CFFAFE] text-[#0E7490] border border-[#A5F3FC] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    <Refrigerator className="w-3 h-3" />
+                    <span>按冰箱库存推荐并替换【{timePointer.targetNextWeekdayLabel}】菜品 &gt;</span>
+                  </button>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#1D1D1F]">
                   每周食谱一览
                 </h2>
                 <p className="text-xs text-[#6E6A63] mt-1">
-                  点击单道菜右上角 <strong>「⌄」</strong> 展开食材克重、自选替换与拉黑操作；点击菜名直接查看大厨做法与视频。
+                  点击单道菜右上角 <strong>「⌄」</strong> 展开食材克重、自选替换与拉黑/拒吃食材操作；点击菜名直接查看大厨做法与视频。
                 </p>
               </div>
 
-              {/* 右侧：展开/收起全部详情按钮 + 周一至周五胶囊筛选器 */}
+              {/* 右侧：展开/收起全部详情按钮 + 周一至周五胶囊筛选器（带今天/明天指针） */}
               <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
                 <button
                   type="button"
@@ -907,6 +1219,8 @@ export default function App() {
                   </button>
                   {weekdayDays.map((day) => {
                     const hasAnyLock = SLOT_KEYS.some((k) => lockedSlots[`${day.dayKey}:${k}`]);
+                    const isToday = day.dayKey === timePointer.todayWeekdayKey;
+                    const isTomorrow = day.dayKey === timePointer.tomorrowWeekdayKey;
                     return (
                       <button
                         key={day.dayKey}
@@ -919,6 +1233,16 @@ export default function App() {
                         }`}
                       >
                         <span>{day.dayLabel}</span>
+                        {isToday && (
+                          <span className="text-[10px] px-1 rounded bg-[#10B981] text-white">
+                            今
+                          </span>
+                        )}
+                        {isTomorrow && (
+                          <span className="text-[10px] px-1 rounded bg-[#0284C7] text-white">
+                            明
+                          </span>
+                        )}
                         {hasAnyLock && <Lock className="w-2.5 h-2.5 text-[#F59E0B]" />}
                       </button>
                     );
@@ -927,7 +1251,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* 周一至周五 Bento 艺术卡片网格（5列响应式，每天自带专属柔和艺术渐变顶栏） */}
+            {/* 周一至周五 Bento 艺术卡片网格（5列响应式，每天自带专属柔和艺术渐变顶栏与今天/明天实时指针） */}
             <div
               className={`grid grid-cols-1 gap-4 mb-8 ${
                 activeDayFilter === 'all'
@@ -939,12 +1263,18 @@ export default function App() {
                 const dayFullyLocked = isFullDayLocked(day.dayKey);
                 const tipOpen = Boolean(expandedDayTips[day.dayKey] || expandAllCards);
                 const artTheme = DAY_ART_THEMES[day.dayKey] || DAY_ART_THEMES.mon;
+                const isToday = day.dayKey === timePointer.todayWeekdayKey;
+                const isTomorrow = day.dayKey === timePointer.tomorrowWeekdayKey;
 
                 return (
                   <div
                     key={day.dayKey}
                     className={`relative overflow-hidden rounded-[26px] border transition-all p-3.5 flex flex-col justify-between ${
-                      dayFullyLocked
+                      isToday
+                        ? 'bg-gradient-to-b from-[#F0FDF4]/95 to-white border-[#34D399] ring-2 ring-[#34D399]/30 shadow-[0_8px_26px_rgba(16,185,129,0.14)]'
+                        : isTomorrow
+                        ? 'bg-gradient-to-b from-[#F0F9FF]/95 to-white border-[#38BDF8] ring-2 ring-[#38BDF8]/30 shadow-[0_8px_26px_rgba(14,165,233,0.12)]'
+                        : dayFullyLocked
                         ? 'bg-gradient-to-b from-[#FFFDF7] to-white border-[#F5B041] shadow-[0_6px_24px_rgba(245,158,11,0.12)]'
                         : 'bg-white/90 backdrop-blur-sm border-[#EAE6DF] shadow-[0_4px_20px_rgba(0,0,0,0.03)] hover:shadow-[0_10px_28px_rgba(244,63,94,0.08)]'
                     }`}
@@ -958,7 +1288,7 @@ export default function App() {
                       {/* 单日头部 */}
                       <div className="pb-3 mb-3 border-b border-[#F2EFE9] space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span
                               className={`w-7 h-7 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${artTheme.badgeBg}`}
                             >
@@ -967,6 +1297,16 @@ export default function App() {
                             <h3 className="text-[15px] font-extrabold text-[#1D1D1F] tracking-tight whitespace-nowrap">
                               {day.dayLabel}菜单
                             </h3>
+                            {isToday && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#10B981] text-white shadow-2xs">
+                                📍今天
+                              </span>
+                            )}
+                            {isTomorrow && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0284C7] text-white shadow-2xs">
+                                ⏭️明天
+                              </span>
+                            )}
                           </div>
 
                           <button
@@ -1026,8 +1366,11 @@ export default function App() {
                             onOpenDetail={(dish, slotTitle) =>
                               setDetailModal({ dish, slotTitle })
                             }
-                            onQuickBlacklist={(dishId) =>
-                              handleBlacklistDish(dishId, '老婆/丈母娘筛选不喜欢')
+                            onQuickBlacklist={(dishObj) =>
+                              setBlacklistModalState({
+                                dish: dishObj,
+                                initialReason: '老婆孕期闻不惯/不爱吃'
+                              })
                             }
                           />
                         ))}
@@ -1073,7 +1416,7 @@ export default function App() {
         )}
       </main>
 
-      {/* 从可用菜库自选搭配 / 自己输入新菜品 弹窗（自动过滤掉黑名单菜品） */}
+      {/* 从可用菜库自选搭配 / 自己输入新菜品 弹窗（自动过滤掉菜品黑名单与食材黑名单） */}
       <DishPickerModal
         isOpen={Boolean(pickerContext)}
         slotContext={pickerContext}
@@ -1083,12 +1426,24 @@ export default function App() {
         onCreateCustomDish={handleCreateAndAssignCustomDish}
       />
 
-      {/* 菜品详情与保姆叮嘱弹窗（含大厨视频外链与一键拉黑） */}
+      {/* 菜品详情与保姆叮嘱弹窗（含大厨视频外链与一键拉黑/拒吃食材） */}
       <DishDetailModal
         dish={detailModal?.dish}
         slotTitle={detailModal?.slotTitle}
         onClose={() => setDetailModal(null)}
-        onBlacklistDish={handleBlacklistDish}
+        onBlacklistDish={(dishObj, initialReason) =>
+          setBlacklistModalState({ dish: dishObj, initialReason })
+        }
+      />
+
+      {/* 全局拉黑菜品 + 可选同时拒绝食材弹窗 */}
+      <BlacklistConfirmModal
+        dish={blacklistModalState?.dish}
+        initialReason={blacklistModalState?.initialReason}
+        onClose={() => setBlacklistModalState(null)}
+        onConfirm={({ dishId, reason, rejectedIngredients }) =>
+          handleBlacklistDish(dishId, reason, rejectedIngredients)
+        }
       />
     </div>
   );

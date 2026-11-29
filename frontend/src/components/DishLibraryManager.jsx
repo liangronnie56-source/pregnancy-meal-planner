@@ -15,8 +15,10 @@ import {
   Trash2,
   Sparkles,
   BookOpen,
-  ShieldAlert
+  ShieldAlert,
+  AlertTriangle
 } from 'lucide-react';
+import BlacklistConfirmModal from './BlacklistConfirmModal';
 
 const CATEGORY_TABS = [
   { key: 'all', label: '全部可用菜库' },
@@ -58,13 +60,30 @@ export function getChefLinks(dish) {
   };
 }
 
+export function getDishMatchedBlacklistedIngredients(dish, ingredientBlacklistMap = {}) {
+  const blockedKeys = Object.keys(ingredientBlacklistMap || {}).filter(Boolean);
+  if (blockedKeys.length === 0 || !dish) return [];
+  const textList = [
+    dish.name || '',
+    ...((dish.ingredients || []).map((i) => i.name || ''))
+  ].map((s) => s.toLowerCase());
+
+  return blockedKeys.filter((key) => {
+    const clean = key.trim().toLowerCase();
+    return clean && textList.some((t) => t.includes(clean));
+  });
+}
+
 export default function DishLibraryManager({
   allDishes = [],
   blacklistMap = {},
+  ingredientBlacklistMap = {},
   onUpdateDish,
   onCreateDish,
   onBlacklistDish,
   onRestoreDish,
+  onAddIngredientBlacklist,
+  onRestoreIngredientBlacklist,
   onOpenDetail
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
@@ -72,27 +91,55 @@ export default function DishLibraryManager({
 
   // 编辑或新增菜品弹窗状态
   const [editingDish, setEditingDish] = useState(null); // null | dish object (with isNew flag)
-  // 拉黑原因选择弹窗状态
+  // 拉黑原因与拒吃食材选择弹窗状态
   const [blacklistingTarget, setBlacklistingTarget] = useState(null); // null | dish
-  const [selectedReason, setSelectedReason] = useState(BLACKLIST_REASONS[0]);
-  const [customReason, setCustomReason] = useState('');
 
-  // 区分可用菜品与黑名单菜品
+  // 手动新增忌口食材黑名单表单状态
+  const [newBlockedIngName, setNewBlockedIngName] = useState('');
+  const [newBlockedIngReason, setNewBlockedIngReason] = useState('孕期闻不惯/家人忌口');
+
+  // 区分可用菜品与黑名单菜品（含直接拉黑菜品 + 含忌口食材被自动拦截菜品）
   const activeDishes = useMemo(
-    () => allDishes.filter((d) => !blacklistMap[d.id]),
-    [allDishes, blacklistMap]
+    () =>
+      allDishes.filter(
+        (d) =>
+          !blacklistMap[d.id] &&
+          getDishMatchedBlacklistedIngredients(d, ingredientBlacklistMap).length === 0
+      ),
+    [allDishes, blacklistMap, ingredientBlacklistMap]
   );
 
   const blacklistedDishes = useMemo(
     () =>
       allDishes
-        .filter((d) => Boolean(blacklistMap[d.id]))
-        .map((d) => ({
-          ...d,
-          blacklistInfo: blacklistMap[d.id]
-        })),
-    [allDishes, blacklistMap]
+        .map((d) => {
+          const matchedIngs = getDishMatchedBlacklistedIngredients(d, ingredientBlacklistMap);
+          const isDirect = Boolean(blacklistMap[d.id]);
+          if (!isDirect && matchedIngs.length === 0) return null;
+          return {
+            ...d,
+            isDirectBlacklisted: isDirect,
+            matchedBlacklistedIngredients: matchedIngs,
+            blacklistInfo: blacklistMap[d.id] || {
+              reason: `含拒吃食材：${matchedIngs.join('、')}`
+            }
+          };
+        })
+        .filter(Boolean),
+    [allDishes, blacklistMap, ingredientBlacklistMap]
   );
+
+  const ingredientBlacklistEntries = useMemo(() => {
+    return Object.values(ingredientBlacklistMap || {}).map((entry) => {
+      const affectedDishes = allDishes.filter((d) =>
+        getDishMatchedBlacklistedIngredients(d, { [entry.name]: entry }).length > 0
+      );
+      return {
+        ...entry,
+        affectedDishes
+      };
+    });
+  }, [ingredientBlacklistMap, allDishes]);
 
   const displayedDishes = useMemo(() => {
     if (activeCategory === 'blacklist') {
@@ -181,13 +228,17 @@ export default function DishLibraryManager({
     setEditingDish(null);
   };
 
-  // 确认移入黑名单
-  const handleConfirmBlacklist = async () => {
-    if (!blacklistingTarget) return;
-    const finalReason = customReason.trim() || selectedReason;
-    await onBlacklistDish(blacklistingTarget.id, finalReason);
-    setBlacklistingTarget(null);
-    setCustomReason('');
+  // 手动新增忌口食材黑名单
+  const handleManualAddBlockedIngredient = async (e) => {
+    e.preventDefault();
+    if (!newBlockedIngName.trim()) return;
+    if (onAddIngredientBlacklist) {
+      await onAddIngredientBlacklist({
+        ingredientName: newBlockedIngName.trim(),
+        reason: newBlockedIngReason.trim() || '孕期闻不惯/家人忌口'
+      });
+    }
+    setNewBlockedIngName('');
   };
 
   return (
@@ -203,19 +254,24 @@ export default function DishLibraryManager({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-[#1D1D1F]">
-                  👨‍🍳 大厨做菜美食库 & 家人审菜黑名单
+                  👨‍🍳 大厨做菜美食库 & 家人审菜/忌口食材黑名单
                 </h2>
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EDFAF4] text-[#18794E] border border-[#B7EBC6]">
                   可用 {activeDishes.length} 道
                 </span>
+                {ingredientBlacklistEntries.length > 0 && (
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]">
+                    🚷 忌口食材 {ingredientBlacklistEntries.length} 种
+                  </span>
+                )}
                 {blacklistedDishes.length > 0 && (
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FFF0EE] text-[#C84332] border border-[#FAD1C8]">
-                    🚫 已拉黑 {blacklistedDishes.length} 道
+                    🚫 已屏蔽菜品 {blacklistedDishes.length} 道
                   </span>
                 )}
               </div>
               <p className="text-xs text-[#6E6A63] mt-1">
-                支持<strong>在线编辑任意菜品</strong>（菜名、食材克重、山姆/盒马归属、大厨视频链接）；老婆或丈母娘不喜欢的菜、或阿姨做不好吃的菜可一键<strong>拉入黑名单</strong>
+                支持<strong>在线编辑任意菜品</strong>；拒绝菜品时可<strong>同步勾选拒绝其中的某种食材</strong>（后续所有包含该食材的菜品一律不再考虑推荐）。
               </p>
             </div>
           </div>
@@ -236,7 +292,7 @@ export default function DishLibraryManager({
               <span>
                 {activeCategory === 'blacklist'
                   ? '返回可用美食库'
-                  : `黑名单 (${blacklistedDishes.length})`}
+                  : `黑名单 (${blacklistedDishes.length}菜/${ingredientBlacklistEntries.length}食材)`}
               </span>
             </button>
 
@@ -268,8 +324,9 @@ export default function DishLibraryManager({
                   }`}
                 >
                   {tab.label}
-                  {isBlacklistTab && blacklistedDishes.length > 0
-                    ? ` (${blacklistedDishes.length})`
+                  {isBlacklistTab &&
+                  (blacklistedDishes.length > 0 || ingredientBlacklistEntries.length > 0)
+                    ? ` (${blacklistedDishes.length}菜·${ingredientBlacklistEntries.length}食材)`
                     : ''}
                 </button>
               );
@@ -292,63 +349,176 @@ export default function DishLibraryManager({
       </section>
 
       {/* ================================================================= */}
-      {/* 黑名单管理视图 vs 可用大厨美食库视图                                */}
+      {/* 黑名单管理视图（食材黑名单 + 菜品黑名单双维度） vs 可用大厨美食库视图 */}
       {/* ================================================================= */}
       {activeCategory === 'blacklist' ? (
-        <section className="bg-white rounded-[28px] border border-[#E5E5EA] shadow-[0_2px_16px_rgba(0,0,0,0.03)] p-5 sm:p-6">
-          <div className="flex items-center justify-between pb-4 border-b border-[#F0F0F5]">
-            <div className="flex items-center gap-2.5">
-              <ShieldAlert className="w-5 h-5 text-[#8E5B52]" />
-              <div>
-                <h3 className="text-base font-semibold text-[#1D1D1F]">
-                  菜品黑名单（已从每周智能排菜 & 随机换菜中剔除）
-                </h3>
-                <p className="text-xs text-[#6E6E73]">
-                  老婆/丈母娘审菜筛掉的菜，或阿姨试做后觉得不好吃的菜均保存在此；随时可点击「恢复上架」重新启用
-                </p>
+        <div className="space-y-5">
+          {/* 1. 食材级黑名单记录与新增区 */}
+          <section className="bg-white rounded-[28px] border border-amber-200/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-amber-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#1D1D1F]">
+                    🚷 忌口 / 拒吃食材黑名单（共 {ingredientBlacklistEntries.length} 种）
+                  </h3>
+                  <p className="text-xs text-[#6E6E73]">
+                    一旦某食材被记入此处，所有包含该食材的菜品在「每周智能排菜、单菜换一换、冰箱库存推荐」中<strong>一律不再考虑推荐</strong>
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
 
-          {blacklistedDishes.length === 0 ? (
-            <div className="py-12 text-center text-[#86868B] text-xs sm:text-sm">
-              当前黑名单为空。您可以在美食库或每周食谱卡片上点击「拉黑」将不喜欢的菜移入此处。
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-4">
-              {blacklistedDishes.map((dish) => (
-                <div
-                  key={dish.id}
-                  className="rounded-2xl bg-[#F5F5F7] border border-[#E5E5EA] p-4 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#F6F1F0] text-[#7D534B] border border-[#E8DCD9]">
-                          已拉黑 · {dish.blacklistInfo?.reason || '家人不喜欢/不好吃'}
-                        </span>
-                        <h4 className="text-sm font-semibold text-[#6E6E73] line-through mt-2">
-                          {dish.name}
-                        </h4>
+            {/* 快速手动新增忌口食材表单 */}
+            <form
+              onSubmit={handleManualAddBlockedIngredient}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-amber-50/50 p-3 rounded-2xl border border-amber-200/60"
+            >
+              <input
+                type="text"
+                value={newBlockedIngName}
+                onChange={(e) => setNewBlockedIngName(e.target.value)}
+                placeholder="输入永久拒吃/忌口的食材名称（如：猪肝、春笋、香菜、黑木耳...）"
+                className="sm:col-span-5 px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs focus:outline-none focus:border-red-400"
+              />
+              <input
+                type="text"
+                value={newBlockedIngReason}
+                onChange={(e) => setNewBlockedIngReason(e.target.value)}
+                placeholder="备注拒吃原因（如：老婆孕期闻不了腥味）"
+                className="sm:col-span-5 px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs focus:outline-none focus:border-red-400"
+              />
+              <button
+                type="submit"
+                disabled={!newBlockedIngName.trim()}
+                className="sm:col-span-2 px-3 py-2 rounded-xl bg-gradient-to-r from-[#E11D48] to-[#EA580C] text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+              >
+                + 加入食材黑名单
+              </button>
+            </form>
+
+            {ingredientBlacklistEntries.length === 0 ? (
+              <div className="py-6 text-center text-[#86868B] text-xs">
+                当前暂无忌口食材记录。您可以在拒绝某道菜品时勾选不喜欢的食材，或在上方直接输入添加。
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {ingredientBlacklistEntries.map((entry) => (
+                  <div
+                    key={entry.name}
+                    className="rounded-2xl bg-[#FFFDF9] border border-amber-200 p-3.5 flex flex-col justify-between gap-2"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-red-600 text-white">
+                            🚷 {entry.name}
+                          </span>
+                          <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                            自动拦截 {entry.affectedDishes.length} 道菜
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRestoreIngredientBlacklist &&
+                            onRestoreIngredientBlacklist(entry.name)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-stone-800 hover:bg-stone-900 text-white cursor-pointer shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>解除</span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onRestoreDish(dish.id)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1D1D1F] hover:bg-[#333336] text-white transition-colors cursor-pointer shrink-0"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>恢复上架</span>
-                      </button>
+                      <p className="text-xs text-stone-600 mt-2">
+                        <strong>原因：</strong>
+                        {entry.reason || '家人拒吃该食材'}
+                      </p>
+                      {entry.affectedDishes.length > 0 && (
+                        <p className="text-[11px] text-red-700 mt-1.5 bg-red-50/70 px-2 py-1 rounded-lg border border-red-100">
+                          已联动屏蔽菜品：{entry.affectedDishes.map((d) => d.name).join('、')}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-xs text-[#86868B] mt-2">
-                      分类：{dish.category} · 铁{dish.ironMg}mg / 钙{dish.calciumMg}mg
-                    </p>
                   </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 2. 菜品黑名单（含直接拒绝菜品 + 因含黑名单食材被自动屏蔽的菜品） */}
+          <section className="bg-white rounded-[28px] border border-[#E5E5EA] shadow-[0_2px_16px_rgba(0,0,0,0.03)] p-5 sm:p-6">
+            <div className="flex items-center justify-between pb-4 border-b border-[#F0F0F5]">
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="w-5 h-5 text-[#8E5B52]" />
+                <div>
+                  <h3 className="text-base font-extrabold text-[#1D1D1F]">
+                    🚫 已拉黑 / 屏蔽菜品列表（共 {blacklistedDishes.length} 道）
+                  </h3>
+                  <p className="text-xs text-[#6E6E73]">
+                    包含直接被拉黑的菜品，以及因含有上方「忌口黑名单食材」而被自动屏蔽不再推荐的菜品
+                  </p>
                 </div>
-              ))}
+              </div>
             </div>
-          )}
-        </section>
+
+            {blacklistedDishes.length === 0 ? (
+              <div className="py-10 text-center text-[#86868B] text-xs sm:text-sm">
+                当前菜品黑名单为空。您可以在美食库或每周食谱卡片上点击「拉黑」将不喜欢的菜移入此处。
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-4">
+                {blacklistedDishes.map((dish) => (
+                  <div
+                    key={dish.id}
+                    className="rounded-2xl bg-[#F5F5F7] border border-[#E5E5EA] p-4 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap gap-1">
+                            {dish.isDirectBlacklisted && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F6F1F0] text-[#7D534B] border border-[#E8DCD9]">
+                                菜品已拉黑 · {dish.blacklistInfo?.reason || '家人不喜欢'}
+                              </span>
+                            )}
+                            {dish.matchedBlacklistedIngredients?.length > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+                                🚷 含拒吃食材：{dish.matchedBlacklistedIngredients.join('、')}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-sm font-bold text-[#6E6E73] line-through mt-2">
+                            {dish.name}
+                          </h4>
+                        </div>
+                        {dish.isDirectBlacklisted ? (
+                          <button
+                            type="button"
+                            onClick={() => onRestoreDish(dish.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-[#1D1D1F] hover:bg-[#333336] text-white transition-colors cursor-pointer shrink-0"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>恢复菜品</span>
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-amber-800 bg-amber-100 px-2 py-1 rounded-lg font-bold shrink-0">
+                            需先解除食材
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#86868B] mt-2">
+                        分类：{dish.category} · 铁{dish.ironMg}mg / 钙{dish.calciumMg}mg
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       ) : (
         /* 可用大厨美食库卡片网格 */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -378,15 +548,12 @@ export default function DishLibraryManager({
 
                       <button
                         type="button"
-                        onClick={() => {
-                          setBlacklistingTarget(dish);
-                          setSelectedReason(BLACKLIST_REASONS[0]);
-                        }}
+                        onClick={() => setBlacklistingTarget(dish)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[#F6F1F0] hover:bg-[#7D534B] text-[#7D534B] hover:text-white transition-colors cursor-pointer"
-                        title="移入黑名单（老婆/丈母娘不喜欢或阿姨做得不好吃）"
+                        title="移入黑名单（支持同时选择拒绝该菜品中的食材）"
                       >
                         <Ban className="w-3 h-3" />
-                        <span>拉黑</span>
+                        <span>拉黑/拒食材</span>
                       </button>
                     </div>
                   </div>
@@ -497,88 +664,15 @@ export default function DishLibraryManager({
       )}
 
       {/* ================================================================= */}
-      {/* 弹窗 1：拉黑菜品原因确认框（老婆/丈母娘不喜欢 vs 阿姨做得不好吃） */}
+      {/* 弹窗 1：拒绝菜品 + 可选同时拒绝食材确认框                         */}
       {/* ================================================================= */}
-      {blacklistingTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/45 backdrop-blur-xs p-4"
-          onClick={() => setBlacklistingTarget(null)}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-md w-full border border-red-100 shadow-2xl p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-                  <Ban className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-stone-800">
-                    将「{blacklistingTarget.name}」移入黑名单
-                  </h3>
-                  <p className="text-xs text-stone-500">
-                    拉黑后该菜品将从当前食谱自动替换，且不再参与后续排菜
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBlacklistingTarget(null)}
-                className="text-stone-400 hover:text-stone-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-stone-700 block">
-                请选择拉黑原因（方便日后复盘）：
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {BLACKLIST_REASONS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setSelectedReason(r)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold border text-left transition-all cursor-pointer ${
-                      selectedReason === r
-                        ? 'bg-red-600 text-white border-red-600'
-                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-red-50'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={customReason}
-                onChange={(e) => setCustomReason(e.target.value)}
-                placeholder="或输入其他备注原因（如：阿姨烧得太老、老婆闻不惯味道）..."
-                className="w-full mt-2 px-3 py-2 rounded-xl border border-stone-200 text-xs focus:outline-none focus:border-red-400"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBlacklistingTarget(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-stone-100 text-stone-600 hover:bg-stone-200 cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmBlacklist}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer"
-              >
-                确认拉黑并剔除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BlacklistConfirmModal
+        dish={blacklistingTarget}
+        onClose={() => setBlacklistingTarget(null)}
+        onConfirm={({ dishId, reason, rejectedIngredients }) =>
+          onBlacklistDish(dishId, reason, rejectedIngredients)
+        }
+      />
 
       {/* ================================================================= */}
       {/* 弹窗 2：在线编辑 / 新增菜品全功能表单弹窗                           */}

@@ -140,13 +140,37 @@ export async function updateDish(dishId, updates) {
 }
 
 /**
- * 10. 将菜品加入黑名单（如：老婆/丈母娘不喜欢、阿姨做得不好吃）或从黑名单恢复
+ * 10. 将菜品加入黑名单（支持同时传入 rejectedIngredients 拒绝该菜品的指定食材）或从黑名单恢复
  * POST /api/dishes/blacklist
- * @param {Object} payload - { dishId, reason, blacklisted: boolean }
+ * @param {Object} payload - { dishId, reason, blacklisted: boolean, rejectedIngredients?: string[] }
  */
 export async function setDishBlacklist(payload) {
   return request('/dishes/blacklist', {
     method: 'POST',
     body: JSON.stringify(payload)
+  });
+}
+
+/**
+ * 11. 将指定食材加入/移出「食材级黑名单」（所有含该食材的菜品均不再推荐）
+ * POST /api/ingredients/blacklist
+ * @param {Object} payload - { ingredientName, ingredientNames, reason, sourceDishName, blacklisted: boolean }
+ */
+export async function setIngredientBlacklist(payload) {
+  return request('/ingredients/blacklist', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+/**
+ * 12. 同步更新冰箱库存列表至云端
+ * POST /api/fridge
+ * @param {Array} fridgeInventory
+ */
+export async function syncFridgeInventory(fridgeInventory = []) {
+  return request('/fridge', {
+    method: 'POST',
+    body: JSON.stringify({ fridgeInventory })
   });
 }

@@ -514,20 +514,52 @@ function buildShoppingList(hydratedPlan, checkedItems = {}) {
   };
 }
 
+function normalizeIngredientKeyword(name = '') {
+  return String(name)
+    .replace(/（.*?）|\(.*?\)/g, '')
+    .replace(/^(山姆|盒马)(Member's Mark|散养|精选|澳洲谷饲|澳洲|有机|手工|日日鲜|鲜活|冰鲜)?/g, '')
+    .trim();
+}
+
+function getMatchingBlacklistedIngredients(dish, ingredientBlacklist = {}) {
+  const blockedKeys = Object.keys(ingredientBlacklist || {}).filter(Boolean);
+  if (blockedKeys.length === 0 || !dish) return [];
+
+  const dishIngTextList = [
+    dish.name || '',
+    ...((dish.ingredients || []).map(i => i.name || ''))
+  ].map(s => s.toLowerCase());
+
+  return blockedKeys.filter(blockedKey => {
+    const cleanKey = blockedKey.trim().toLowerCase();
+    const shortKey = normalizeIngredientKeyword(blockedKey).toLowerCase();
+    if (!cleanKey) return false;
+    return dishIngTextList.some(text =>
+      text.includes(cleanKey) || (shortKey.length >= 2 && text.includes(shortKey))
+    );
+  });
+}
+
 function parseRawStateObject(raw = {}) {
   const customDishes = Array.isArray(raw.customDishes) ? raw.customDishes : [];
   const editedDishesMap = raw.editedDishesMap || {};
   const blacklist = raw.blacklist || {};
+  const ingredientBlacklist = raw.ingredientBlacklist || {};
+  const fridgeInventory = Array.isArray(raw.fridgeInventory) ? raw.fridgeInventory : [];
   const lockedSlots = raw.lockedSlots || {};
   const mergedDishes = [...seedDishes, ...customDishes].map(d =>
     editedDishesMap[d.id] ? { ...d, ...editedDishesMap[d.id], id: d.id } : d
   );
-  const activeDishes = mergedDishes.filter(d => !blacklist[d.id]);
+  const activeDishes = mergedDishes.filter(
+    d => !blacklist[d.id] && getMatchingBlacklistedIngredients(d, ingredientBlacklist).length === 0
+  );
   const plan = hydrateWeeklyPlan(raw.plan, activeDishes.length >= 4 ? activeDishes : mergedDishes);
   return {
     customDishes,
     editedDishesMap,
     blacklist,
+    ingredientBlacklist,
+    fridgeInventory,
     lockedSlots,
     plan,
     checkedItems: raw.checkedItems || {},
@@ -551,6 +583,8 @@ function serializeState(state) {
       customDishes: state.customDishes || [],
       editedDishesMap: state.editedDishesMap || {},
       blacklist: state.blacklist || {},
+      ingredientBlacklist: state.ingredientBlacklist || {},
+      fridgeInventory: state.fridgeInventory || [],
       lockedSlots: state.lockedSlots || {},
       plan: compactPlan,
       checkedItems: state.checkedItems || {},
@@ -635,6 +669,8 @@ function loadState() {
     customDishes: [],
     editedDishesMap: {},
     blacklist: {},
+    ingredientBlacklist: {},
+    fridgeInventory: [],
     lockedSlots: {},
     plan: initialPlan,
     checkedItems: {},
@@ -703,15 +739,41 @@ async function loadDatabaseFromGist() {
 function getAllDishes(includeBlacklisted = false) {
   const editedMap = appState.editedDishesMap || {};
   const blacklist = appState.blacklist || {};
+  const ingredientBlacklist = appState.ingredientBlacklist || {};
   const merged = [...seedDishes, ...(appState.customDishes || [])].map(d => {
     const edited = editedMap[d.id] ? { ...d, ...editedMap[d.id], id: d.id } : d;
+    const matchedBlacklistedIngredients = getMatchingBlacklistedIngredients(edited, ingredientBlacklist);
+    const isDirectBlacklisted = Boolean(blacklist[d.id]);
+    const isIngredientBlacklisted = matchedBlacklistedIngredients.length > 0;
     return {
       ...edited,
-      blacklisted: Boolean(blacklist[d.id]),
+      blacklisted: isDirectBlacklisted || isIngredientBlacklisted,
+      directBlacklisted: isDirectBlacklisted,
+      blacklistedByIngredient: isIngredientBlacklisted,
+      matchedBlacklistedIngredients,
       blacklistInfo: blacklist[d.id] || null
     };
   });
   return includeBlacklisted ? merged : merged.filter(d => !d.blacklisted);
+}
+
+function replaceAnyBlacklistedDishesInPlan() {
+  const activePool = getAllDishes(false);
+  const allMap = new Map(getAllDishes(true).map(d => [d.id, d]));
+  (appState.plan.days || []).forEach(day => {
+    ['meat', 'semi', 'veg', 'soup'].forEach(slotKey => {
+      const currentId = day.meals?.[slotKey];
+      const currentDish = allMap.get(currentId);
+      if (currentDish?.blacklisted) {
+        const replacement =
+          activePool.find(d => resolveDishSlotType(d) === slotKey && !d.blacklisted) ||
+          activePool[0];
+        if (replacement) {
+          day.meals[slotKey] = replacement.id;
+        }
+      }
+    });
+  });
 }
 
 // ==========================================
@@ -731,7 +793,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// 1.5 全量云端状态同步接口（供家庭多部手机实时拉取完整一致的菜单、采购勾选、锁菜、私房菜与黑名单）
+// 1.5 全量云端状态同步接口（供家庭多部手机实时拉取完整一致的菜单、采购勾选、锁菜、私房菜、冰箱库存与黑名单）
 app.get('/api/state', (req, res) => {
   const allDishes = getAllDishes();
   const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishes);
@@ -745,6 +807,8 @@ app.get('/api/state', (req, res) => {
     customDishes: appState.customDishes || [],
     editedDishesMap: appState.editedDishesMap || {},
     blacklistMap: appState.blacklist || {},
+    ingredientBlacklist: appState.ingredientBlacklist || {},
+    fridgeInventory: appState.fridgeInventory || [],
     lockedSlots: appState.lockedSlots || {},
     checkedItems: appState.checkedItems || {},
     meta: {
@@ -797,7 +861,8 @@ app.get('/api/dishes', (req, res) => {
     customDishes: appState.customDishes || [],
     editedDishesMap: appState.editedDishesMap || {},
     blacklistedDishes,
-    blacklistMap: appState.blacklist || {}
+    blacklistMap: appState.blacklist || {},
+    ingredientBlacklist: appState.ingredientBlacklist || {}
   });
 });
 
@@ -835,19 +900,26 @@ app.put('/api/dishes/:id', (req, res) => {
   const updatedDish = getAllDishes(true).find(d => d.id === id);
   res.json({
     message: `已保存对「${updatedDish.name}」的修改`,
+    updatedAt: appState.updatedAt,
     dish: updatedDish,
     plan: appState.plan
   });
 });
 
-// 将菜品移入黑名单（如：老婆/丈母娘不喜欢、阿姨做得不好吃）或从黑名单恢复
+// 将菜品移入黑名单（如：老婆/丈母娘不喜欢、阿姨做得不好吃，并支持同时拒绝指定食材）或从黑名单恢复
 app.post('/api/dishes/blacklist', (req, res) => {
-  const { dishId, reason = '老婆/丈母娘筛选不喜欢', blacklisted = true } = req.body || {};
+  const {
+    dishId,
+    reason = '老婆/丈母娘筛选不喜欢',
+    blacklisted = true,
+    rejectedIngredients = []
+  } = req.body || {};
   if (!dishId) {
     return res.status(400).json({ error: '请提供 dishId' });
   }
 
   if (!appState.blacklist) appState.blacklist = {};
+  if (!appState.ingredientBlacklist) appState.ingredientBlacklist = {};
   const allWithBlacklist = getAllDishes(true);
   const dishObj = allWithBlacklist.find(d => d.id === dishId);
 
@@ -856,23 +928,26 @@ app.post('/api/dishes/blacklist', (req, res) => {
       dishId,
       dishName: dishObj?.name || dishId,
       reason,
+      rejectedIngredients: Array.isArray(rejectedIngredients) ? rejectedIngredients : [],
       blacklistedAt: new Date().toISOString()
     };
 
-    // 如果当前周食谱中有这道被拉黑的菜，自动用同类别未拉黑的菜替换掉
-    const activePool = getAllDishes(false);
-    (appState.plan.days || []).forEach(day => {
-      ['meat', 'semi', 'veg', 'soup'].forEach(slotKey => {
-        if (day.meals?.[slotKey] === dishId) {
-          const replacement =
-            activePool.find(d => resolveDishSlotType(d) === slotKey && d.id !== dishId) ||
-            activePool[0];
-          if (replacement) {
-            day.meals[slotKey] = replacement.id;
-          }
+    if (Array.isArray(rejectedIngredients)) {
+      rejectedIngredients.forEach(ingName => {
+        const cleanIng = String(ingName || '').trim();
+        if (cleanIng) {
+          appState.ingredientBlacklist[cleanIng] = {
+            name: cleanIng,
+            reason: `${reason}（来自拒绝菜品：${dishObj?.name || dishId}）`,
+            sourceDishId: dishId,
+            sourceDishName: dishObj?.name || '',
+            blacklistedAt: new Date().toISOString()
+          };
         }
       });
-    });
+    }
+
+    replaceAnyBlacklistedDishesInPlan();
   } else {
     delete appState.blacklist[dishId];
   }
@@ -884,9 +959,87 @@ app.post('/api/dishes/blacklist', (req, res) => {
     message: blacklisted
       ? `已将「${dishObj?.name || dishId}」加入黑名单（原因：${reason}），后续排菜将不再出现`
       : `已将「${dishObj?.name || dishId}」从黑名单恢复至可用菜库`,
+    updatedAt: appState.updatedAt,
+    blacklistMap: appState.blacklist,
+    ingredientBlacklist: appState.ingredientBlacklist,
+    blacklistedDishes: getAllDishes(true).filter(d => d.blacklisted),
+    plan: appState.plan
+  });
+});
+
+// 新增/恢复「食材级黑名单」（拒绝某种食材后，所有含该食材的菜品均不再推荐）
+app.post('/api/ingredients/blacklist', (req, res) => {
+  const {
+    ingredientName,
+    ingredientNames,
+    reason = '孕期忌口/家人不爱吃该食材',
+    sourceDishName = '',
+    blacklisted = true
+  } = req.body || {};
+
+  if (!appState.ingredientBlacklist) appState.ingredientBlacklist = {};
+
+  const namesList = Array.isArray(ingredientNames)
+    ? ingredientNames
+    : ingredientName
+    ? [ingredientName]
+    : [];
+
+  if (namesList.length === 0) {
+    return res.status(400).json({ error: '请提供要拉黑或恢复的食材名称' });
+  }
+
+  namesList.forEach(rawName => {
+    const cleanName = String(rawName || '').trim();
+    if (!cleanName) return;
+    if (blacklisted) {
+      appState.ingredientBlacklist[cleanName] = {
+        name: cleanName,
+        reason,
+        sourceDishName,
+        blacklistedAt: new Date().toISOString()
+      };
+    } else {
+      delete appState.ingredientBlacklist[cleanName];
+    }
+  });
+
+  if (blacklisted) {
+    replaceAnyBlacklistedDishesInPlan();
+  }
+
+  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(false));
+  saveState(appState);
+
+  res.json({
+    message: blacklisted
+      ? `已将食材「${namesList.join('、')}」加入黑名单，含该食材的菜品已不再推荐`
+      : `已将食材「${namesList.join('、')}」从黑名单移除`,
+    updatedAt: appState.updatedAt,
+    ingredientBlacklist: appState.ingredientBlacklist,
     blacklistMap: appState.blacklist,
     blacklistedDishes: getAllDishes(true).filter(d => d.blacklisted),
     plan: appState.plan
+  });
+});
+
+// 冰箱库存同步接口（支持读取与全量更新冰箱库存列表）
+app.get('/api/fridge', (req, res) => {
+  res.json({
+    updatedAt: appState.updatedAt,
+    fridgeInventory: appState.fridgeInventory || []
+  });
+});
+
+app.post('/api/fridge', (req, res) => {
+  const { fridgeInventory } = req.body || {};
+  if (Array.isArray(fridgeInventory)) {
+    appState.fridgeInventory = fridgeInventory;
+    saveState(appState);
+  }
+  res.json({
+    updatedAt: appState.updatedAt,
+    fridgeInventory: appState.fridgeInventory || []
   });
 });
 

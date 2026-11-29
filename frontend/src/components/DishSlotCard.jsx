@@ -280,7 +280,7 @@ export default function DishSlotCard({
             <button
               type="button"
               disabled={isLocked}
-              onClick={() => onQuickBlacklist && onQuickBlacklist(dish.id, dish.name)}
+              onClick={() => onQuickBlacklist && onQuickBlacklist(dish)}
               className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 isLocked
                   ? 'bg-[#F5F5F7] text-[#C7C7CC] cursor-not-allowed'
@@ -288,7 +288,7 @@ export default function DishSlotCard({
               }`}
             >
               <Ban className="w-3 h-3 shrink-0" />
-              <span>拉黑换菜</span>
+              <span>拉黑/拒食材</span>
             </button>
 
             <button
