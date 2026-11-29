@@ -1,0 +1,69 @@
+{
+  "customDishes": [],
+  "editedDishesMap": {},
+  "blacklist": {},
+  "lockedSlots": {},
+  "plan": {
+    "generatedAt": "2026-11-29T02:10:55.002Z",
+    "weekTitle": "江浙沪孕期 · 周一至周五「一荤一半荤一素一汤」黄金食谱",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayKey": "mon",
+        "dayLabel": "周一",
+        "meals": {
+          "meat": "dish-07",
+          "semi": "dish-09",
+          "veg": "dish-23",
+          "soup": "dish-27"
+        }
+      },
+      {
+        "dayIndex": 1,
+        "dayKey": "tue",
+        "dayLabel": "周二",
+        "meals": {
+          "meat": "dish-06",
+          "semi": "dish-14",
+          "veg": "dish-22",
+          "soup": "dish-26"
+        }
+      },
+      {
+        "dayIndex": 2,
+        "dayKey": "wed",
+        "dayLabel": "周三",
+        "meals": {
+          "meat": "dish-08",
+          "semi": "dish-11",
+          "veg": "dish-21",
+          "soup": "dish-25"
+        }
+      },
+      {
+        "dayIndex": 3,
+        "dayKey": "thu",
+        "dayLabel": "周四",
+        "meals": {
+          "meat": "dish-01",
+          "semi": "dish-13",
+          "veg": "dish-24",
+          "soup": "dish-28"
+        }
+      },
+      {
+        "dayIndex": 4,
+        "dayKey": "fri",
+        "dayLabel": "周五",
+        "meals": {
+          "meat": "dish-02",
+          "semi": "dish-19",
+          "veg": "dish-23",
+          "soup": "dish-27"
+        }
+      }
+    ]
+  },
+  "checkedItems": {},
+  "updatedAt": "2026-11-29T02:10:55.003Z"
+}

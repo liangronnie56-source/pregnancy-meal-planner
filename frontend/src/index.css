@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", "Hiragino Sans GB", sans-serif;
+  background-color: #FAF9F6;
+  background-image:
+    radial-gradient(at 8% 6%, rgba(255, 138, 180, 0.14) 0px, transparent 42%),
+    radial-gradient(at 92% 10%, rgba(255, 190, 60, 0.15) 0px, transparent 45%),
+    radial-gradient(at 88% 85%, rgba(56, 168, 255, 0.12) 0px, transparent 45%),
+    radial-gradient(at 15% 88%, rgba(46, 190, 115, 0.12) 0px, transparent 45%);
+  background-attachment: fixed;
+  color: #1D1D1F;
+  letter-spacing: -0.012em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4 {
+  letter-spacing: -0.024em;
+}
+
+/* Apple 2024 Let Loose 艺术彩带文字渐变 */
+.text-apple-art {
+  background: linear-gradient(125deg, #22A861 0%, #F59E0B 32%, #F05252 60%, #3B82F6 82%, #7C3AED 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}

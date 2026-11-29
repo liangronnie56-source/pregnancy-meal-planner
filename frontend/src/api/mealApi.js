@@ -1,0 +1,152 @@
+/**
+ * 孕期营养周食谱前端 API 请求模块
+ * 与 vite.config.js 中的 /api 代理配置保持一致（转发至 http://localhost:3003）
+ */
+
+const API_BASE = '/api';
+
+async function request(endpoint, options = {}) {
+  const url = `${API_BASE}${endpoint}`;
+  const config = {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    },
+    ...options
+  };
+
+  const response = await fetch(url, config);
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.error || data.message || `请求失败 (${response.status})`);
+  }
+
+  return data;
+}
+
+/**
+ * 1. 健康检查
+ */
+export async function checkHealth() {
+  return request('/health');
+}
+
+/**
+ * 1.5 获取云端全量同步状态（供家庭多手机实时同步食谱、锁菜、采购勾选、私房菜与黑名单）
+ * GET /api/state
+ */
+export async function fetchCloudState() {
+  return request('/state');
+}
+
+/**
+ * 2. 获取当前周食谱（周一至周五·每日一荤一半荤一素一汤）及营养配置
+ * GET /api/plan
+ */
+export async function fetchWeeklyPlan() {
+  return request('/plan');
+}
+
+/**
+ * 3. 获取全部 28+ 道私房菜谱库（支持按 slotType、category、tag、store、keyword 筛选）
+ * GET /api/dishes
+ */
+export async function fetchDishes(params = {}) {
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, val]) => {
+    if (val !== undefined && val !== null && val !== '') {
+      searchParams.set(key, val);
+    }
+  });
+  const query = searchParams.toString();
+  return request(`/dishes${query ? `?${query}` : ''}`);
+}
+
+/**
+ * 4. 新增用户自己输入的自定义菜品
+ * POST /api/dishes
+ */
+export async function createCustomDish(dishPayload) {
+  return request('/dishes', {
+    method: 'POST',
+    body: JSON.stringify(dishPayload)
+  });
+}
+
+/**
+ * 5. 单菜“换一换”或指定替换某天某槽位菜品（支持传 targetDishId 自选，或不传则同类别随机替换）
+ * POST /api/plan/swap
+ * @param {Object} payload - { dayIndex, dayKey, mealKey, targetDishId }
+ */
+export async function swapDishSlot(payload) {
+  return request('/plan/swap', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+/**
+ * 6. 一键智能重排整周（原生支持传入 lockedSlots 保留锁定的单日/单菜，以及 days 保持多端一致）
+ * @param {Object} options - { weekTitle, resetChecked, lockedSlots, days }
+ */
+export async function regenerateWeeklyPlan({ weekTitle, resetChecked = false, lockedSlots = {}, days } = {}) {
+  return request('/plan/generate', {
+    method: 'POST',
+    body: JSON.stringify({ weekTitle, resetChecked, lockedSlots, days })
+  });
+}
+
+/**
+ * 6.5 同步锁菜槽位状态至云端
+ * POST /api/plan/locks
+ */
+export async function syncLockedSlots(lockedSlots = {}) {
+  return request('/plan/locks', {
+    method: 'POST',
+    body: JSON.stringify({ lockedSlots })
+  });
+}
+
+/**
+ * 7. 获取反推采购清单（山姆周2次分批备肉 + 盒马T-1每日买鲜菜）
+ * GET /api/shopping-list
+ */
+export async function fetchShoppingList() {
+  return request('/shopping-list');
+}
+
+/**
+ * 8. 勾选/取消勾选采购项（保留已购状态）或清空已购标记
+ * POST /api/shopping-list/toggle
+ * @param {Object} payload - { itemId, checked, clearAll }
+ */
+export async function toggleShoppingItem(payload) {
+  return request('/shopping-list/toggle', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+/**
+ * 9. 编辑更新任意菜品（菜名、食材克重、山姆/盒马归属、做法、营养标签、大厨视频/食谱链接等）
+ * PUT /api/dishes/:id
+ */
+export async function updateDish(dishId, updates) {
+  return request(`/dishes/${encodeURIComponent(dishId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(updates)
+  });
+}
+
+/**
+ * 10. 将菜品加入黑名单（如：老婆/丈母娘不喜欢、阿姨做得不好吃）或从黑名单恢复
+ * POST /api/dishes/blacklist
+ * @param {Object} payload - { dishId, reason, blacklisted: boolean }
+ */
+export async function setDishBlacklist(payload) {
+  return request('/dishes/blacklist', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
