@@ -1,10 +1,46 @@
 {
   "customDishes": [],
   "editedDishesMap": {},
-  "blacklist": {},
+  "blacklist": {
+    "dish-01": {
+      "dishId": "dish-01",
+      "dishName": "外婆红烧黑猪肉配百叶结",
+      "reason": "老婆孕期闻不惯/不爱吃",
+      "rejectedIngredients": [
+        "鲜百叶结"
+      ],
+      "blacklistedAt": "2026-11-29T08:12:05.673Z"
+    },
+    "dish-19": {
+      "dishId": "dish-19",
+      "dishName": "农家小炒肉配香干（高钙香干+微辣开胃）",
+      "reason": "老婆孕期闻不惯/不爱吃",
+      "rejectedIngredients": [
+        "五香小香干"
+      ],
+      "blacklistedAt": "2026-11-29T08:17:42.880Z"
+    }
+  },
+  "ingredientBlacklist": {
+    "鲜百叶结": {
+      "name": "鲜百叶结",
+      "reason": "老婆孕期闻不惯/不爱吃（来自拒绝菜品：外婆红烧黑猪肉配百叶结）",
+      "sourceDishId": "dish-01",
+      "sourceDishName": "外婆红烧黑猪肉配百叶结",
+      "blacklistedAt": "2026-11-29T08:12:05.673Z"
+    },
+    "五香小香干": {
+      "name": "五香小香干",
+      "reason": "老婆孕期闻不惯/不爱吃（来自拒绝菜品：农家小炒肉配香干（高钙香干+微辣开胃））",
+      "sourceDishId": "dish-19",
+      "sourceDishName": "农家小炒肉配香干（高钙香干+微辣开胃）",
+      "blacklistedAt": "2026-11-29T08:17:42.880Z"
+    }
+  },
+  "fridgeInventory": [],
   "lockedSlots": {},
   "plan": {
-    "generatedAt": "2026-11-29T02:10:55.002Z",
+    "generatedAt": "2026-11-29T08:18:44.584Z",
     "weekTitle": "江浙沪孕期 · 周一至周五「一荤一半荤一素一汤」黄金食谱",
     "days": [
       {
@@ -12,10 +48,10 @@
         "dayKey": "mon",
         "dayLabel": "周一",
         "meals": {
-          "meat": "dish-07",
-          "semi": "dish-09",
-          "veg": "dish-23",
-          "soup": "dish-27"
+          "meat": "dish-05",
+          "semi": "dish-18",
+          "veg": "dish-21",
+          "soup": "dish-28"
         }
       },
       {
@@ -24,8 +60,8 @@
         "dayLabel": "周二",
         "meals": {
           "meat": "dish-06",
-          "semi": "dish-14",
-          "veg": "dish-22",
+          "semi": "dish-10",
+          "veg": "dish-23",
           "soup": "dish-26"
         }
       },
@@ -34,10 +70,10 @@
         "dayKey": "wed",
         "dayLabel": "周三",
         "meals": {
-          "meat": "dish-08",
-          "semi": "dish-11",
-          "veg": "dish-21",
-          "soup": "dish-25"
+          "meat": "dish-07",
+          "semi": "dish-09",
+          "veg": "dish-24",
+          "soup": "dish-27"
         }
       },
       {
@@ -45,10 +81,10 @@
         "dayKey": "thu",
         "dayLabel": "周四",
         "meals": {
-          "meat": "dish-01",
-          "semi": "dish-13",
-          "veg": "dish-24",
-          "soup": "dish-28"
+          "meat": "dish-02",
+          "semi": "dish-14",
+          "veg": "dish-22",
+          "soup": "dish-25"
         }
       },
       {
@@ -56,14 +92,14 @@
         "dayKey": "fri",
         "dayLabel": "周五",
         "meals": {
-          "meat": "dish-02",
-          "semi": "dish-19",
-          "veg": "dish-23",
-          "soup": "dish-27"
+          "meat": "dish-04",
+          "semi": "dish-20",
+          "veg": "dish-21",
+          "soup": "dish-28"
         }
       }
     ]
   },
   "checkedItems": {},
-  "updatedAt": "2026-11-29T02:10:55.003Z"
+  "updatedAt": "2026-11-29T08:18:44.584Z"
 }
