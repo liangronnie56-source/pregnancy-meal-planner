@@ -1,10 +1,392 @@
 /**
  * 好孕食光 · 智能菜谱拆解、山姆/盒马商超推荐与网上热门大厨做法生成引擎
  * 功能：
- * 1. 根据菜名或食材名，自动判断每个食材最适合在「山姆」还是「盒马」购买，并给出推荐理由与2人两顿精准克重；
- * 2. 根据菜名自动检索/生成网上高人气家常大厨分步做法（自动适配孕期100%全熟、少油低盐控糖标准）；
- * 3. 自动推荐热门食谱网站直达链接（下厨房高分榜、B站大厨视频、小红书家常做法）并填入链接栏。
+ * 1. 内置江浙沪本帮与全国各地热门特色菜专属菜谱库 + 通用食材商超知识库；
+ * 2. 当用户输入任意菜品名称时，实时自动推荐「山姆 vs 盒马」食材配比，并生成 3 套可选相关做法方案：
+ *    - 方案一：🤰 孕期少油控糖·100%全熟营养做法（默认自动填入）
+ *    - 方案二：👨‍🍳 正宗大厨招牌·浓香入味传统做法
+ *    - 方案三：⚡ 阿姨省心快手·一次备菜管两顿做法
+ * 3. 自动生成下厨房高分榜、B站大厨精讲视频、小红书孕妈食谱三大直达链接。
  */
+
+const SPECIALTY_DISH_RECIPES = [
+  {
+    matchKeywords: ['腌笃鲜', '春笋咸肉百叶结'],
+    slotType: 'soup',
+    category: '滋补靓汤',
+    ironMg: 4.8,
+    calciumMg: 310,
+    prepTimeMinutes: 60,
+    nutritionBadges: ['🍲 江南头牌鲜汤', '🦴 高钙好吸收', '🩸 高能补铁'],
+    ingredients: [
+      {
+        name: '山姆黑猪精修肋排',
+        amount: 350,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆黑猪肋排代替传统重盐咸肉为主料，鲜美且大幅降低亚硝酸盐'
+      },
+      {
+        name: '盒马临安鲜嫩春笋/冬笋',
+        amount: 220,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '盒马当季鲜笋滚刀切块，焯水去草酸后脆嫩清甜'
+      },
+      {
+        name: '盒马手工鲜百叶结',
+        amount: 160,
+        unit: 'g',
+        category: '豆制品',
+        store: '盒马',
+        recommendReason: '盒马非转基因鲜百叶结吸饱排骨笋汤，高钙易消化'
+      },
+      {
+        name: '山姆黑猪去皮五花肉（或少许低盐火腿提鲜）',
+        amount: 60,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '仅用少量提味，避免传统腌腊肉高盐负担'
+      }
+    ],
+    steps:
+      '1. 【排骨焯水笋去涩】黑猪肋排冷水下锅加姜片焯水3分钟，温水洗净；鲜笋切滚刀块沸水焯烫2分钟去除草酸沥干；百叶结烫1分钟去豆腥。\n' +
+      '2. 【浓白汤底慢笃】砂锅中放入排骨、少许提鲜肉片与姜结，一次性冲入足量开水，大火烧开撇净浮油后转小火慢炖35分钟至汤色微白。\n' +
+      '3. 【合入鲜笋百叶结】下入焯好水的鲜笋块与百叶结，继续小火慢笃15分钟，出锅前撒小葱花、仅加极少许盐即可。',
+    nannyNote:
+      '孕期改良版腌笃鲜红线：传统做法咸肉过咸且含亚硝酸盐，孕期改用90%山姆鲜黑猪肋排+极少许火腿/五花提鲜，鲜笋务必先沸水焯烫去草酸以免影响钙吸收！',
+    twoMealGuide:
+      '中午砂锅一次炖好2人中晚两顿份量；晚饭直接原锅复热，百叶结与春笋更入味。'
+  },
+  {
+    matchKeywords: ['罗宋汤', '本帮罗宋汤', '牛肉蔬菜汤'],
+    slotType: 'soup',
+    category: '滋补靓汤',
+    ironMg: 6.5,
+    calciumMg: 145,
+    prepTimeMinutes: 55,
+    nutritionBadges: ['🩸 高能补铁', '🍅 维C促铁吸收', '🌶️ 开胃解馋'],
+    ingredients: [
+      {
+        name: '山姆澳洲谷饲牛腩块',
+        amount: 350,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆原切谷饲牛腩慢炖出浓郁肉汤，血红素铁极丰富'
+      },
+      {
+        name: '盒马沙瓤粉番茄（去皮）',
+        amount: 400,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '用真番茄炒出红油沙汁代替高糖番茄沙司，天然维C促铁吸收'
+      },
+      {
+        name: '盒马黄心土豆与水果胡萝卜',
+        amount: 240,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '盒马鲜配土豆胡萝卜切丁炖至起沙，增加汤体浓郁度'
+      },
+      {
+        name: '盒马有机圆包菜（卷心菜）与洋葱',
+        amount: 200,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '本帮罗宋汤灵魂配菜，自然回甜富含膳食纤维'
+      }
+    ],
+    steps:
+      '1. 【牛腩清炖】牛腩切小块冷水焯水后温水洗净，加开水与姜片先慢炖35分钟至八分酥烂，撇去表层牛油。\n' +
+      '2. 【鲜茄炒沙】另起锅少油炒香洋葱丁与去皮番茄丁至化沙出红汁，倒入土豆丁、胡萝卜丁翻炒后合入牛腩原汤中续炖15分钟。\n' +
+      '3. 【包菜收尾】最后放入手撕包菜片煮5分钟至软甜，加少许低钠盐与黑胡椒碎即可（无需炒面粉糊，更控糖健康）。',
+    nannyNote:
+      '孕期本帮罗宋汤改良重点：不用红肠、不放黄油炒面粉、少放市售高糖番茄酱，全靠沙瓤粉番茄与牛腩原汤炖出酸甜浓郁口感，补铁又控糖！',
+    twoMealGuide:
+      '中午一锅煲好两顿份量；晚饭复热时可加两勺鲜牛奶增加奶香与钙质。'
+  },
+  {
+    matchKeywords: ['狮子头', '红烧狮子头', '清炖狮子头', '四喜丸子'],
+    slotType: 'meat',
+    category: '补铁核心主荤',
+    ironMg: 5.8,
+    calciumMg: 165,
+    prepTimeMinutes: 50,
+    nutritionBadges: ['🩸 高能补铁', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '山姆黑猪前腿肉（三肥七瘦细切粗斩）',
+        amount: 380,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆黑猪前腿肉胶质足且不肥腻，适合做三肥七瘦孕期狮子头'
+      },
+      {
+        name: '盒马洪湖粉藕丁/马蹄（荸荠）碎',
+        amount: 100,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '加入脆藕丁或熟马蹄碎解腻增脆，口感松软不死实'
+      },
+      {
+        name: "山姆Member's Mark有机鲜鸡蛋",
+        amount: 1,
+        unit: '个',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆有机鸡蛋清上浆锁住肉汁'
+      },
+      {
+        name: '盒马日日鲜上海青/娃娃菜（垫底吸汁）',
+        amount: 250,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '盒马鲜嫩娃娃菜或上海青垫底同炖，荤素一锅出'
+      }
+    ],
+    steps:
+      '1. 【细切粗斩上劲】黑猪前腿肉去皮细切粗斩成石榴粒大小，加入细碎藕丁、葱姜水、1个鸡蛋、少许低钠生抽与淀粉，顺时针摔打上劲团成4个大肉圆。\n' +
+      '2. 【少油煎定型（免油炸）】平底锅刷薄油将肉圆表面煎至微黄定型（代替传统重油深炸，健康少油）。\n' +
+      '3. 【菜叶盖顶慢炖】砂锅底铺娃娃菜，放入狮子头，加开水与少许生抽老抽，上面盖一层菜叶小火慢炖30分钟至中心100%熟透软嫩。',
+    nannyNote:
+      '孕期狮子头严禁宽油炸制，改用“平底锅少油微煎定型+砂锅慢炖30分钟”，既不油腻又能确保大肉圆中心100%彻底熟透！',
+    twoMealGuide:
+      '一次团好4个狮子头一锅炖熟；中午吃2个，晚饭留2个带汤复热并现烫青菜。'
+  },
+  {
+    matchKeywords: ['西湖牛肉羹', '牛肉羹'],
+    slotType: 'soup',
+    category: '滋补靓汤',
+    ironMg: 5.2,
+    calciumMg: 210,
+    prepTimeMinutes: 20,
+    nutritionBadges: ['🩸 高能补铁', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '山姆澳洲谷饲牛里脊（切细粒）',
+        amount: 220,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆牛里脊无筋膜，剁成米粒大小做羹滑嫩易消化'
+      },
+      {
+        name: '盒马有机内酯嫩豆腐',
+        amount: 300,
+        unit: 'g',
+        category: '豆制品',
+        store: '盒马',
+        recommendReason: '盒马日日鲜嫩豆腐切细丁，补钙且入口即化'
+      },
+      {
+        name: '盒马鲜采白口蘑/鲜香菇丁',
+        amount: 100,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '鲜菌菇丁为牛肉羹提供天然鲜甜味'
+      },
+      {
+        name: "山姆Member's Mark有机鲜鸡蛋（取蛋清）",
+        amount: 2,
+        unit: '个',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '最后淋入蛋清推成云朵状蛋花，务必煮沸至蛋花全熟'
+      }
+    ],
+    steps:
+      '1. 【备料焯水】牛里脊切细米粒浸洗血水后加葱姜水抓匀；嫩豆腐与鲜香菇切小细丁，沸水下香菇丁与豆腐丁焯烫1分钟。\n' +
+      '2. 【滑熟牛肉】锅中加足量清水烧开，下入香菇丁、豆腐丁，转中小火倒入牛肉粒迅速用勺背推散，煮3分钟至牛肉粒100%变色熟透并撇去浮沫。\n' +
+      '3. 【勾薄芡淋蛋花】淋入少许红薯水淀粉勾薄芡，倒入打散的鸡蛋清轻轻推成全熟蛋花，撒少许香菜末/葱花与几滴香油出锅。',
+    nannyNote:
+      '杭州名菜孕期版：勾芡宜薄不宜厚（控糖），淋入蛋清后务必再煮沸1分钟确保蛋清与牛肉末100%全熟！',
+    twoMealGuide:
+      '15分钟快手靓汤，牛肉末与豆腐极易消化，非常适合孕妈胃口不佳时开胃补铁补钙。'
+  },
+  {
+    matchKeywords: ['黄焖鸡', '香菇炖鸡', '板栗烧鸡', '小鸡炖蘑菇'],
+    slotType: 'meat',
+    category: '补铁核心主荤',
+    ironMg: 4.9,
+    calciumMg: 155,
+    prepTimeMinutes: 35,
+    nutritionBadges: ['🩸 高能补铁', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '山姆冰鲜去皮鸡腿肉/散养三黄鸡块',
+        amount: 420,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆冰鲜鸡腿肉切块焖炖久煮不柴，去皮更控脂'
+      },
+      {
+        name: '盒马鲜香菇/山姆迁西去壳板栗仁',
+        amount: 160,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '鲜香菇切十字花刀吸满鸡汤，香气浓郁'
+      },
+      {
+        name: '盒马黄心土豆与微甜彩椒/杭椒',
+        amount: 200,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '出锅前加入彩椒块补充维C，色彩鲜亮开胃'
+      }
+    ],
+    steps:
+      '1. 【焯水去血沫】鸡腿肉切块冷水下锅加姜片焯水，温水洗净沥干；鲜香菇与土豆切块。\n' +
+      '2. 【煸炒焖煮】热锅少油下姜蒜爆香，倒入鸡块翻炒至表皮微黄，加低钠生抽、少许蚝油与老抽翻匀，冲入开水与香菇块、土豆块中小火焖煮20分钟。\n' +
+      '3. 【彩椒收汁】待鸡肉酥烂、汤汁浓稠时，下入彩椒/不辣杭椒块翻炒2分钟断生即可出锅。',
+    nannyNote:
+      '家常黄焖鸡比外卖少油70%且不放重盐复合酱料；鸡腿肉先去掉大块鸡皮再炖，汤汁拌饭浓香不腻。',
+    twoMealGuide:
+      '中午一锅焖好两顿份量；晚饭复热时可加几片盒马百叶或生菜烫在浓汤里。'
+  },
+  {
+    matchKeywords: ['酸菜鱼', '金汤酸菜鱼', '番茄鱼片', '水煮鱼'],
+    slotType: 'semi',
+    category: '适度重口开胃下饭菜',
+    ironMg: 3.8,
+    calciumMg: 245,
+    prepTimeMinutes: 25,
+    nutritionBadges: ['🌶️ 开胃解馋', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '盒马鲜活黑鱼片（免浆无刺）',
+        amount: 350,
+        unit: 'g',
+        category: '水产河鲜',
+        store: '盒马',
+        recommendReason: '盒马鲜活现片黑鱼片无肌间小刺，高蛋白低脂'
+      },
+      {
+        name: '盒马低盐老坛酸菜/沙瓤粉番茄（垫底熬汤）',
+        amount: 250,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '酸菜务必提前用清水多淘洗浸泡去盐分，搭配番茄熬汤更健康'
+      },
+      {
+        name: '盒马有机金针菇与嫩豆腐/脆笋片',
+        amount: 220,
+        unit: 'g',
+        category: '豆制品',
+        store: '盒马',
+        recommendReason: '嫩豆腐与金针菇垫底吸汤，补钙又下饭'
+      }
+    ],
+    steps:
+      '1. 【酸菜漂洗降盐】酸菜切丝用清水反复淘洗浸泡10分钟去除多余盐分与亚硝酸盐，挤干水分。\n' +
+      '2. 【熬制金汤垫底】少油炒香姜蒜与酸菜丝（可加半个番茄丁同炒提鲜），冲入开水煮沸5分钟，下入嫩豆腐块与金针菇煮熟捞出垫入深碗底。\n' +
+      '3. 【鱼片全熟出锅】转中小火将黑鱼片逐片下入汤中，煮2~3分钟至鱼片100%雪白熟透连汤倒入碗中，撒葱花白芝麻即可（免重油泼辣子）。',
+    nannyNote:
+      '孕期吃酸菜鱼两大关键：①酸菜必须反复漂洗去盐；②省去最后一步滚油泼辣椒，改用酸菜番茄原汤提味，既解馋开胃又零负担！',
+    twoMealGuide:
+      '鱼片建议中午现煮现吃最滑嫩，也可留一半生鱼片冷藏，晚饭把原汤烧开现烫2分钟即食。'
+  },
+  {
+    matchKeywords: ['糖醋小排', '糖醋排骨', '葱烤大排', '红烧排骨', '毛豆烧排骨'],
+    slotType: 'meat',
+    category: '补铁核心主荤',
+    ironMg: 5.4,
+    calciumMg: 195,
+    prepTimeMinutes: 45,
+    nutritionBadges: ['🩸 高能补铁', '🌶️ 开胃解馋', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '山姆黑猪精修肋排（斩寸段）',
+        amount: 420,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆黑猪小肋排骨细肉厚，最适合做本帮糖醋小排或红烧排骨'
+      },
+      {
+        name: '盒马沙瓤粉番茄/手剥鲜毛豆仁/铁棍山药（按口味搭配）',
+        amount: 180,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '用鲜番茄或镇江香醋调出自然酸甜，大幅减少冰糖用量'
+      },
+      {
+        name: '生姜片、小葱与镇江香醋/低钠生抽',
+        amount: 25,
+        unit: 'g',
+        category: '调味辅料',
+        store: '自备',
+        recommendReason: '免油炸少糖配方调味'
+      }
+    ],
+    steps:
+      '1. 【冷水焯排骨】黑猪肋排冷水下锅加姜片焯水3分钟，捞出务必用温热水洗净沥干。\n' +
+      '2. 【少油煎香免油炸】锅内放少许油将排骨煎至两面金黄，加姜片、2勺低钠生抽、2勺镇江香醋、仅3小颗冰糖翻炒均匀。\n' +
+      '3. 【慢焖收汁】冲入开水没过排骨，小火慢焖35分钟至脱骨软烂，大火收浓酸甜酱汁，撒熟白芝麻出锅。',
+    nannyNote:
+      '孕期控糖版糖醋小排：省去传统油炸步骤，冰糖用量减至平时的1/3，靠香醋与排骨原汁收出亮泽酱色，开胃不升糖！',
+    twoMealGuide:
+      '中午一次焖好两顿份量；晚饭加少许温水复热3分钟即可。'
+  },
+  {
+    matchKeywords: ['鱼香肉丝', '京酱肉丝', '青椒肉丝', '茭白肉丝', '春笋炒肉丝'],
+    slotType: 'semi',
+    category: '适度重口开胃下饭菜',
+    ironMg: 4.8,
+    calciumMg: 135,
+    prepTimeMinutes: 20,
+    nutritionBadges: ['🌶️ 开胃解馋', '🩸 高能补铁'],
+    ingredients: [
+      {
+        name: '山姆黑猪里脊肉/前腿瘦肉（切细丝）',
+        amount: 280,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆黑猪里脊纯瘦肉嫩滑无筋，切丝滑炒补铁低脂'
+      },
+      {
+        name: '盒马临安春笋丝/太湖茭白丝与水果胡萝卜丝',
+        amount: 200,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '盒马鲜笋丝或茭白丝清甜脆嫩，膳食纤维丰富'
+      },
+      {
+        name: '山姆东北秋木耳丝（泡发）',
+        amount: 80,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '黑木耳丝补铁润燥，丰富口感层次'
+      }
+    ],
+    steps:
+      '1. 【切丝焯配菜】黑猪里脊顺纹切细丝，加葱姜水、生抽、少许淀粉抓匀锁水；笋丝、木耳丝、胡萝卜丝沸水焯烫1分钟沥干。\n' +
+      '2. 【调微酸甜碗汁】碗中用2勺生抽、2勺香醋、半勺零卡糖/少许白糖、1勺淀粉与3勺清水调成孕期低盐鱼香汁（不放重盐豆瓣酱或仅放极少许提色）。\n' +
+      '3. 【大火合炒】热锅温油滑炒肉丝至100%变白全熟，下姜蒜末与焯好的三丝翻炒，淋入碗汁大火翻匀收汁出锅。',
+    nannyNote:
+      '孕期改良鱼香肉丝：不放重油重盐的红油豆瓣酱，用天然姜蒜葱与少糖醋汁调出醇正鱼香味，下饭又健康。',
+    twoMealGuide:
+      '阿姨中午切好两顿肉丝与配菜丝；中午炒一盘，晚饭前3分钟现炒另一盘。'
+  }
+];
 
 const INGREDIENT_STORE_KNOWLEDGE = [
   // ================= 山姆优先（肉禽硬货 / 蛋奶 / 干货坚果） =================
@@ -53,8 +435,8 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '山姆原切谷饲肥牛卷非合成肉，孕期酸汤/金针菇卷最安心'
   },
   {
-    keywords: ['排骨', '肋排', '小排', '仔排'],
-    upgradedName: '山姆黑猪精修肋排',
+    keywords: ['排骨', '肋排', '小排', '仔排', '子排', '大排'],
+    upgradedName: '山姆黑猪精修肋排/大排',
     store: '山姆',
     category: '肉禽硬货',
     amount: 400,
@@ -64,7 +446,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '山姆黑猪肋排去血水彻底、肉质细嫩无腥味'
   },
   {
-    keywords: ['红烧肉', '五花肉', '黑猪肉', '前腿肉', '梅花肉', '瘦肉', '肉丝', '肉片', '肉末', '肉饼', '猪肉'],
+    keywords: ['红烧肉', '五花肉', '黑猪肉', '前腿肉', '梅花肉', '瘦肉', '肉丝', '肉片', '肉末', '肉饼', '肉圆', '猪肉'],
     upgradedName: '山姆黑猪前腿肉/去皮五花肉（瘦肉为主）',
     store: '山姆',
     category: '肉禽硬货',
@@ -75,8 +457,8 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '山姆散养黑猪肉肥瘦比佳、无猪腥味，适合孕期控脂补铁'
   },
   {
-    keywords: ['猪蹄', '猪脚', '猪手'],
-    upgradedName: '山姆黑猪切块前蹄',
+    keywords: ['猪蹄', '猪脚', '猪手', '猪肚'],
+    upgradedName: '山姆黑猪切块前蹄/净猪肚',
     store: '山姆',
     category: '肉禽硬货',
     amount: 450,
@@ -97,7 +479,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '山姆冷鲜乌鸡温补气血，煲汤清润不油腻'
   },
   {
-    keywords: ['老母鸡', '土鸡', '鸡汤', '鸡块', '小公鸡', '三黄鸡'],
+    keywords: ['老母鸡', '土鸡', '鸡汤', '鸡块', '小公鸡', '三黄鸡', '白斩鸡', '葱油鸡', '椰子鸡'],
     upgradedName: '山姆散养清远鸡/走地鸡（半只）',
     store: '山姆',
     category: '肉禽硬货',
@@ -105,7 +487,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     unit: 'g',
     ironMg: 3.6,
     calciumMg: 130,
-    reason: '山姆散养走地鸡肉紧皮薄，炖汤炒鸡鲜甜不柴'
+    reason: '山姆散养走地鸡肉紧皮薄，炖汤白切鲜甜不柴'
   },
   {
     keywords: ['鸡翅', '翅中'],
@@ -231,15 +613,15 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '盒马冰鲜大黄鱼宰杀干净、蒜瓣肉少刺，富含优质DHA与钙质'
   },
   {
-    keywords: ['鲈鱼', '清蒸鱼', '鳜鱼', '桂鱼'],
-    upgradedName: '盒马鲜活海鲈鱼/加州鲈鱼（宰杀洗净）',
+    keywords: ['鲈鱼', '清蒸鱼', '鳜鱼', '桂鱼', '多宝鱼', '白水鱼', '鲳鱼', '带鱼', '昂刺鱼', '鲫鱼'],
+    upgradedName: '盒马鲜活海鲈鱼/清蒸鲜鱼（宰杀洗净）',
     store: '盒马',
     category: '水产河鲜',
     amount: 450,
     unit: 'g',
     ironMg: 1.6,
     calciumMg: 230,
-    reason: '盒马鲜活鲈鱼无肌间小刺、现杀现送，清蒸最保留DHA与鲜味'
+    reason: '盒马鲜活鱼类无肌间小刺、现杀现送，清蒸或炖汤最保留DHA与鲜味'
   },
   {
     keywords: ['鱼头', '胖头鱼', '千岛湖鱼'],
@@ -253,15 +635,15 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '盒马鲜切有机鱼头配嫩豆腐炖汤，汤白味鲜、钙质极易吸收'
   },
   {
-    keywords: ['酸菜鱼', '黑鱼', '鱼片', '水煮鱼'],
-    upgradedName: '盒马鲜活黑鱼片（免浆无刺）',
+    keywords: ['黑鱼', '鱼片', '鱼羹'],
+    upgradedName: '盒马鲜活黑鱼片/鲈鱼片（免浆无刺）',
     store: '盒马',
     category: '水产河鲜',
     amount: 320,
     unit: 'g',
     ironMg: 1.8,
     calciumMg: 210,
-    reason: '盒马现片黑鱼片无小刺、高蛋白，适合做孕期番茄/金汤微酸开胃鱼片'
+    reason: '盒马现片鲜鱼片无小刺、高蛋白，适合做孕期番茄鱼片或宋嫂鱼羹'
   },
   {
     keywords: ['三文鱼', '鳕鱼', '银鳕鱼'],
@@ -286,8 +668,8 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '盒马鲜活小鲍鱼提供代宰杀去内脏服务，焖鸡炖肉补铁补锌'
   },
   {
-    keywords: ['蛤蜊', '花甲', '文蛤', '蛏子', '扇贝'],
-    upgradedName: '盒马吐沙净养文蛤/花甲',
+    keywords: ['蛤蜊', '花甲', '文蛤', '蛏子', '扇贝', '干贝'],
+    upgradedName: '盒马吐沙净养文蛤/扇贝肉',
     store: '盒马',
     category: '水产河鲜',
     amount: 300,
@@ -295,6 +677,17 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     ironMg: 4.2,
     calciumMg: 240,
     reason: '盒马净养贝类吐沙干净，铁锌钙含量极高（务必煮至完全开口全熟）'
+  },
+  {
+    keywords: ['鳝丝', '黄鳝'],
+    upgradedName: '盒马鲜活现划去骨黄鳝丝',
+    store: '盒马',
+    category: '水产河鲜',
+    amount: 280,
+    unit: 'g',
+    ironMg: 4.6,
+    calciumMg: 190,
+    reason: '黄鳝补血补铁极佳，盒马当日鲜划鳝丝保证绝对鲜活'
   },
   {
     keywords: ['百叶', '千张', '百叶结'],
@@ -319,8 +712,8 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '盒马日日鲜有机豆腐豆香浓郁、石膏/卤水点制含钙量高'
   },
   {
-    keywords: ['香干', '豆干', '素鸡', '兰花干', '油豆腐'],
-    upgradedName: '盒马非转基因五香香干/手工素鸡',
+    keywords: ['香干', '豆干', '素鸡', '兰花干', '油豆腐', '烤麸'],
+    upgradedName: '盒马非转基因五香香干/手工素鸡/鲜烤麸',
     store: '盒马',
     category: '豆制品',
     amount: 200,
@@ -386,7 +779,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
   },
   {
     keywords: ['西兰花', '花椰菜', '花菜', '有机花菜'],
-    upgradedName: '盒马高原有机西兰花',
+    upgradedName: '盒马高原有机西兰花/有机花菜',
     store: '盒马',
     category: '鲜蔬豆品',
     amount: 280,
@@ -396,8 +789,8 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '十字花科高钙高叶酸绿蔬，盒马当日鲜配营养不流失'
   },
   {
-    keywords: ['鸡毛菜', '上海青', '青菜', '小青菜', '油菜'],
-    upgradedName: '盒马日日鲜上海鸡毛菜',
+    keywords: ['鸡毛菜', '上海青', '青菜', '小青菜', '油菜', '菜心', '芥兰'],
+    upgradedName: '盒马日日鲜上海鸡毛菜/广东菜心',
     store: '盒马',
     category: '鲜蔬豆品',
     amount: 350,
@@ -407,7 +800,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '绿叶菜钙与叶酸极高但易打蔫，强烈建议盒马T-1晚按日买鲜菜'
   },
   {
-    keywords: ['菠菜', '苋菜', '枸杞叶', '空心菜', '茼蒿', '生菜', '油麦菜', '娃娃菜', '白菜'],
+    keywords: ['菠菜', '苋菜', '枸杞叶', '空心菜', '茼蒿', '生菜', '油麦菜', '娃娃菜', '白菜', '荠菜'],
     upgradedName: '盒马日日鲜有机时令绿叶菜',
     store: '盒马',
     category: '鲜蔬豆品',
@@ -418,7 +811,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '盒马日日鲜绿叶菜不隔夜，焯水去草酸后现炒保留最大叶酸'
   },
   {
-    keywords: ['丝瓜', '冬瓜', '南瓜', '黄瓜', '西葫芦', '苦瓜'],
+    keywords: ['丝瓜', '冬瓜', '南瓜', '黄瓜', '西葫芦', '苦瓜', '茄子'],
     upgradedName: '盒马本地鲜嫩瓜果时蔬',
     store: '盒马',
     category: '鲜蔬豆品',
@@ -429,18 +822,18 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '清润利水消肿，盒马T-1鲜买搭配虾皮或蛤蜊做汤清甜可口'
   },
   {
-    keywords: ['萝卜', '白萝卜', '胡萝卜'],
-    upgradedName: '盒马水果胡萝卜/甜白萝卜',
+    keywords: ['萝卜', '白萝卜', '胡萝卜', '玉米'],
+    upgradedName: '盒马水果胡萝卜/甜白萝卜/甜玉米',
     store: '盒马',
     category: '鲜蔬豆品',
     amount: 250,
     unit: 'g',
     ironMg: 0.9,
     calciumMg: 55,
-    reason: '盒马鲜切萝卜清甜无糠心，炖牛腩或排骨吸饱肉汤'
+    reason: '盒马鲜切萝卜与甜玉米清甜无渣，炖牛腩或排骨吸饱肉汤'
   },
   {
-    keywords: ['莲藕', '藕', '茭白', '荸荠', '百合'],
+    keywords: ['莲藕', '藕', '茭白', '荸荠', '马蹄', '百合', '山药'],
     upgradedName: '盒马洪湖粉藕/太湖鲜茭白',
     store: '盒马',
     category: '鲜蔬豆品',
@@ -462,7 +855,7 @@ const INGREDIENT_STORE_KNOWLEDGE = [
     reason: '彩椒与杭椒维C含量居蔬菜之首，配牛肉快炒促铁吸收又解腻'
   },
   {
-    keywords: ['口蘑', '白蘑菇', '香菇', '平菇', '金针菇', '海鮮菇', '菌菇'],
+    keywords: ['口蘑', '白蘑菇', '香菇', '平菇', '金针菇', '海鲜菇', '菌菇'],
     upgradedName: '盒马鲜采白口蘑/鲜香菇',
     store: '盒马',
     category: '鲜蔬豆品',
@@ -512,7 +905,6 @@ export function recommendStoreForIngredient(rawIngName = '') {
     };
   }
 
-  // 调味辅料检测
   if (/^(生姜|小葱|葱|姜|蒜|生抽|老抽|冰糖|盐|食盐|淀粉|料酒|香油|醋|胡椒)/.test(name)) {
     return {
       store: '自备',
@@ -539,7 +931,6 @@ export function recommendStoreForIngredient(rawIngName = '') {
     }
   }
 
-  // 启发式兜底判断：含猪/牛/羊/鸡/鸭/排/肉/翅/腿/蛋/奶/栗/木耳 -> 山姆；其余鱼/虾/蟹/贝/菜/笋/瓜/豆/菇 -> 盒马
   if (/(牛|猪|羊|鸡|鸭|鹅|排骨|肉|翅|腿|蹄|蛋|奶|板栗|木耳)/.test(name) && !name.includes('猪肝')) {
     return {
       store: '山姆',
@@ -566,11 +957,107 @@ export function recommendStoreForIngredient(rawIngName = '') {
 }
 
 /**
- * 根据菜名智能生成完整菜谱方案（含山姆/盒马食材清单、铁钙数值、网上热门大厨分步做法、孕期叮嘱与热门菜谱链接）
+ * 为任意菜品构建 3 套可选的推荐相关做法方案（供用户一键切换）
+ */
+function buildRecommendedPracticeVariants(cleanName, mainIngNames, primarySteps, primaryNote, primaryTwoMeal) {
+  return [
+    {
+      id: 'pregnancy-safe',
+      title: '🤰 方案一：孕期控糖少油·100%全熟做法（推荐默认）',
+      tag: '少油减盐 · 铁钙高吸收',
+      steps: primarySteps,
+      nannyNote: primaryNote,
+      twoMealGuide: primaryTwoMeal
+    },
+    {
+      id: 'authentic-chef',
+      title: '👨‍🍳 方案二：江浙大厨本帮·浓香入味家常做法',
+      tag: '下厨房高分榜传统做法',
+      steps:
+        `1. 【大厨刀工与码味】将「${cleanName}」所需主料（${mainIngNames}）按纹理改刀；肉禽水产用葱姜汁抓匀静置10分钟去腥提鲜，蔬菜沸水加少许油盐焯烫保持翠绿。\n` +
+        `2. 【火候煸香定味】热锅润油下葱段姜片爆出浓郁底香，主料入锅中大火翻炒/煎至表层微焦锁住原汁，沿锅边烹入头道生抽激发出酱香。\n` +
+        `3. 【原汤合味收汁】加入高汤或开水与配菜同烧，待食材100%熟透入味后，少许水淀粉勾薄琉璃芡或自然收浓汤汁，淋几滴香油提亮出锅。`,
+      nannyNote: `采用大厨“锅边烹酱油、原汤化原食”技法，无需过多调料即可做出饭店级复合香气；孕期食用请确保中心彻底全熟。`,
+      twoMealGuide: primaryTwoMeal
+    },
+    {
+      id: 'nanny-quick',
+      title: '⚡ 方案三：阿姨省心统筹·一次备菜管两顿做法',
+      tag: '20分钟快手 · 晚饭免折腾',
+      steps:
+        `1. 【中晚两顿分装预处理】阿姨中午一次性洗净切配好中晚两顿「${cleanName}」的全部食材（${mainIngNames}），肉类统一焯水或抓浆。\n` +
+        `2. 【一锅同熟/分顿现做】若为炖菜/汤品，中午砂锅一次炖足2人两顿份量并撇净浮油，盛出一半留晚饭复热；若为快炒菜，中午现炒一盘，另一半净菜保鲜盒冷藏。\n` +
+        `3. 【晚间3分钟上桌】晚饭前将预留半份直接复热或大火快炒3分钟至100%全熟即可上桌，兼顾极致新鲜与省时省力。`,
+      nannyNote: `专为家庭保姆阿姨设计的“一次备菜管中晚两顿”动线，避免晚间重复洗切，同时严守孕期绿叶菜不隔顿、肉类全熟少油红线。`,
+      twoMealGuide: primaryTwoMeal
+    }
+  ];
+}
+
+/**
+ * 根据菜名智能生成完整菜谱方案（含山姆/盒马食材清单、铁钙数值、3套推荐相关做法、孕期叮嘱与热门菜谱链接）
  */
 export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotType = '') {
   const cleanName = String(rawDishName || '').trim();
   if (!cleanName) return null;
+
+  const baseSearchName = cleanName.replace(/（.*?）|\(.*?\)/g, '').trim();
+  const encodedDish = encodeURIComponent(baseSearchName);
+  const encodedChef = encodeURIComponent(`${baseSearchName} 大厨家常做法`);
+  const encodedPreg = encodeURIComponent(`${baseSearchName} 孕妇营养做法`);
+
+  const recommendedLinks = [
+    {
+      platform: '下厨房 · 高分热门榜',
+      badge: '🔥 10万+做过图文步骤',
+      url: `https://www.xiachufang.com/search/?keyword=${encodedDish}`
+    },
+    {
+      platform: 'B站 · 名厨分步视频',
+      badge: '🎬 王刚/老饭骨大厨精讲',
+      url: `https://search.bilibili.com/all?keyword=${encodedChef}`
+    },
+    {
+      platform: '小红书 · 孕期控糖少油版',
+      badge: '🤰 孕妈营养师实拍',
+      url: `https://www.xiaohongshu.com/search_result?keyword=${encodedPreg}`
+    }
+  ];
+
+  // 0. 优先匹配内置特色菜专属菜谱库
+  const matchedSpecialty = SPECIALTY_DISH_RECIPES.find((sp) =>
+    sp.matchKeywords.some((kw) => cleanName.includes(kw) || kw.includes(cleanName))
+  );
+
+  if (matchedSpecialty) {
+    const mainIngNames = matchedSpecialty.ingredients
+      .map((i) => i.name.replace(/^(山姆|盒马)/, ''))
+      .join('、');
+    const recommendedPractices = buildRecommendedPracticeVariants(
+      cleanName,
+      mainIngNames,
+      matchedSpecialty.steps,
+      matchedSpecialty.nannyNote,
+      matchedSpecialty.twoMealGuide
+    );
+
+    return {
+      name: cleanName,
+      slotType: preferredSlotType || matchedSpecialty.slotType,
+      category: matchedSpecialty.category,
+      nutritionBadges: matchedSpecialty.nutritionBadges,
+      ironMg: matchedSpecialty.ironMg,
+      calciumMg: matchedSpecialty.calciumMg,
+      prepTimeMinutes: matchedSpecialty.prepTimeMinutes,
+      ingredients: matchedSpecialty.ingredients.map((i) => ({ ...i })),
+      steps: matchedSpecialty.steps,
+      nannyNote: matchedSpecialty.nannyNote,
+      twoMealGuide: matchedSpecialty.twoMealGuide,
+      recommendedPractices,
+      chefUrl: recommendedLinks[0].url,
+      recommendedLinks
+    };
+  }
 
   // 1. 扫描菜名中命中的食材知识库词条
   const matchedItems = [];
@@ -588,9 +1075,11 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
   // 2. 智能推断所属餐次分类 (slotType & category)
   let slotType = preferredSlotType || 'meat';
   let category = '补铁核心主荤';
-  const isSoup = /(汤|羹|煲|饮)/.test(cleanName);
-  const isSpicyOrSour = /(酸汤|酸菜|番茄|茄汁|糖醋|黑椒|杭椒|椒|开胃|小炒|爆)/.test(cleanName);
-  const hasMeat = matchedItems.some((i) => i.store === '山姆' && !/(鸡蛋|牛奶|板栗|木耳|菌菇)/.test(i.upgradedName));
+  const isSoup = /(汤|羹|煲|饮|笃)/.test(cleanName);
+  const isSpicyOrSour = /(酸汤|酸菜|番茄|茄汁|糖醋|黑椒|杭椒|椒|开胃|小炒|爆|鱼香|宫保|干锅)/.test(cleanName);
+  const hasMeat = matchedItems.some(
+    (i) => i.store === '山姆' && !/(鸡蛋|牛奶|板栗|木耳|菌菇)/.test(i.upgradedName)
+  );
   const hasSeafoodOrBean = matchedItems.some(
     (i) => i.category === '水产河鲜' || i.category === '豆制品' || i.upgradedName.includes('鸡蛋')
   );
@@ -627,7 +1116,6 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
       });
     });
   } else {
-    // 若菜名是特殊私房名，按启发式拆分或直接归类
     const fallbackRec = recommendStoreForIngredient(cleanName);
     ingredients.push({
       name: fallbackRec.upgradedName,
@@ -639,7 +1127,6 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     });
   }
 
-  // 如果只有 1 项主食材，自动根据餐次智能搭配 1 项黃金营养辅料（形成山姆+盒马互补）
   if (ingredients.length === 1) {
     const primary = ingredients[0];
     if (primary.store === '山姆' && slotType === 'meat') {
@@ -681,7 +1168,6 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     }
   }
 
-  // 加上葱姜蒜家常去腥调味辅料
   ingredients.push({
     name: '生姜片、小葱与低钠生抽',
     amount: 20,
@@ -692,7 +1178,9 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
   });
 
   // 4. 计算营养指标与醒目营养标签
-  const rawIron = matchedItems.reduce((sum, i) => sum + (i.ironMg || 2.0), 0) || (slotType === 'meat' ? 6.0 : 2.8);
+  const rawIron =
+    matchedItems.reduce((sum, i) => sum + (i.ironMg || 2.0), 0) ||
+    (slotType === 'meat' ? 6.0 : 2.8);
   const rawCalcium =
     matchedItems.reduce((sum, i) => sum + (i.calciumMg || 100), 0) ||
     (slotType === 'semi' || slotType === 'veg' ? 250 : 120);
@@ -716,7 +1204,12 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
   // 5. 根据烹饪技法智能生成网上高赞大厨分步做法（孕期安全改良版）
   const mainIngNames = ingredients
     .filter((i) => i.store !== '自备')
-    .map((i) => i.name.replace(/^(山姆|盒马)(Member's Mark|散养|精选|澳洲谷饲|澳洲|有机|手工|日日鲜|鲜活|冰鲜)?/g, ''))
+    .map((i) =>
+      i.name.replace(
+        /^(山姆|盒马)(Member's Mark|散养|精选|澳洲谷饲|澳洲|有机|手工|日日鲜|鲜活|冰鲜)?/g,
+        ''
+      )
+    )
     .join('与');
 
   let steps = '';
@@ -753,29 +1246,13 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     nannyNote = `孕期快炒菜严禁外熟里生：肉片/猪肝/虾仁必须炒至中心100%变色全熟；绿叶菜现炒现吃不隔夜。`;
   }
 
-  // 6. 生成网上热门食谱网站与大厨视频链接推荐
-  const baseSearchName = cleanName.replace(/（.*?）|\(.*?\)/g, '').trim();
-  const encodedDish = encodeURIComponent(baseSearchName);
-  const encodedChef = encodeURIComponent(`${baseSearchName} 大厨家常做法`);
-  const encodedPreg = encodeURIComponent(`${baseSearchName} 孕妇营养做法`);
-
-  const recommendedLinks = [
-    {
-      platform: '下厨房 · 高分热门榜',
-      badge: '🔥 10万+做过图文步骤',
-      url: `https://www.xiachufang.com/search/?keyword=${encodedDish}`
-    },
-    {
-      platform: 'B站 · 名厨分步视频',
-      badge: '🎬 王刚/老饭骨大厨精讲',
-      url: `https://search.bilibili.com/all?keyword=${encodedChef}`
-    },
-    {
-      platform: '小红书 · 孕期控糖少油版',
-      badge: '🤰 孕妈营养师实拍',
-      url: `https://www.xiaohongshu.com/search_result?keyword=${encodedPreg}`
-    }
-  ];
+  const recommendedPractices = buildRecommendedPracticeVariants(
+    cleanName,
+    mainIngNames,
+    steps,
+    nannyNote,
+    twoMealGuide
+  );
 
   return {
     name: cleanName,
@@ -789,6 +1266,7 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     steps,
     nannyNote,
     twoMealGuide,
+    recommendedPractices,
     chefUrl: recommendedLinks[0].url,
     recommendedLinks
   };
