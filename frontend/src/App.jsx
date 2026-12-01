@@ -315,6 +315,32 @@ export default function App() {
   const hasInitialMergedRef = useRef(false);
   const [syncingCloud, setSyncingCloud] = useState(false);
 
+  const latestClientStateRef = useRef({
+    customDishes,
+    editedDishesMap,
+    blacklistMap,
+    ingredientBlacklistMap,
+    fridgeInventory,
+    checkedItemsMap
+  });
+  useEffect(() => {
+    latestClientStateRef.current = {
+      customDishes,
+      editedDishesMap,
+      blacklistMap,
+      ingredientBlacklistMap,
+      fridgeInventory,
+      checkedItemsMap
+    };
+  }, [
+    customDishes,
+    editedDishesMap,
+    blacklistMap,
+    ingredientBlacklistMap,
+    fridgeInventory,
+    checkedItemsMap
+  ]);
+
   // 统一包装所有写入操作，防止后台轮询在写入飞行途中覆盖本地状态（解决锁菜切换界面失效问题）
   const runCloudMutation = useCallback(async (asyncMutationFn) => {
     pendingMutationsCountRef.current += 1;
@@ -333,10 +359,9 @@ export default function App() {
     }
   }, []);
 
-  // 与云端后端接口同步食谱、菜谱库、锁菜、菜品/食材黑名单、冰箱库存和采购勾选状态（支持多部手机/电脑实时协同）
+  // 与云端后端接口静默同步食谱、菜谱库、锁菜、菜品/食材黑名单、冰箱库存和采购勾选状态（无闪烁静默更新）
   const pullCloudState = useCallback(
     async (force = false) => {
-      // 当本地有尚未完成的写操作或刚完成写操作 2.5 秒内，非强制拉取直接跳过，绝不回滚用户刚点的锁菜/新菜/黑名单
       if (
         !force &&
         (pendingMutationsCountRef.current > 0 ||
@@ -346,27 +371,27 @@ export default function App() {
       }
 
       try {
-        if (force) setSyncingCloud(true);
         let stateRes = await fetchCloudState().catch(() => null);
         if (!stateRes) return;
 
         // 首次连接服务器时：检查本地浏览器是否存有尚未同步到云端的新增私房菜、黑名单或锁菜，若有则双向合并上传至云端
         if (!hasInitialMergedRef.current) {
           hasInitialMergedRef.current = true;
+          const snap = latestClientStateRef.current || {};
           const serverCustomIds = new Set((stateRes.customDishes || []).map((d) => d.id));
-          const unsyncedLocalCustom = (customDishes || []).filter(
+          const unsyncedLocalCustom = (snap.customDishes || []).filter(
             (d) => d && d.id && !serverCustomIds.has(d.id)
           );
           const serverBlacklistKeys = new Set(Object.keys(stateRes.blacklistMap || {}));
-          const hasUnsyncedBlacklist = Object.keys(blacklistMap || {}).some(
+          const hasUnsyncedBlacklist = Object.keys(snap.blacklistMap || {}).some(
             (k) => !serverBlacklistKeys.has(k)
           );
           const serverIngBlacklistKeys = new Set(
             Object.keys(stateRes.ingredientBlacklist || {})
           );
-          const hasUnsyncedIngBlacklist = Object.keys(ingredientBlacklistMap || {}).some(
-            (k) => !serverIngBlacklistKeys.has(k)
-          );
+          const hasUnsyncedIngBlacklist = Object.keys(
+            snap.ingredientBlacklistMap || {}
+          ).some((k) => !serverIngBlacklistKeys.has(k));
           const hasUnsyncedLocks =
             Object.keys(lockedSlotsRef.current || {}).length > 0 &&
             Object.keys(stateRes.lockedSlots || {}).length === 0;
@@ -378,13 +403,13 @@ export default function App() {
             hasUnsyncedLocks
           ) {
             const mergedRes = await syncClientStateToServer({
-              customDishes: customDishes || [],
-              editedDishesMap: editedDishesMap || {},
-              blacklistMap: blacklistMap || {},
-              ingredientBlacklist: ingredientBlacklistMap || {},
-              fridgeInventory: fridgeInventory || [],
+              customDishes: snap.customDishes || [],
+              editedDishesMap: snap.editedDishesMap || {},
+              blacklistMap: snap.blacklistMap || {},
+              ingredientBlacklist: snap.ingredientBlacklistMap || {},
+              fridgeInventory: snap.fridgeInventory || [],
               lockedSlots: lockedSlotsRef.current || {},
-              checkedItems: checkedItemsMap || {}
+              checkedItems: snap.checkedItemsMap || {}
             }).catch(() => null);
             if (mergedRes) {
               stateRes = mergedRes;
@@ -392,12 +417,11 @@ export default function App() {
           }
         }
 
-        // 若在网络请求期间用户又触发了新的本地修改，放弃本次旧快照覆盖
         if (!force && pendingMutationsCountRef.current > 0) {
           return;
         }
 
-        // 单调时间戳校验：只有服务端状态比本地已同步时间戳更新时才应用，彻底杜绝旧缓存回滚
+        // 单调时间戳校验：只有服务端状态比本地已同步时间戳更新时才应用，无变更时完全不触发重渲染
         if (!force && stateRes.updatedAt && lastCloudUpdatedAtRef.current) {
           const remoteTs = new Date(stateRes.updatedAt).getTime();
           const localTs = new Date(lastCloudUpdatedAtRef.current).getTime();
@@ -462,19 +486,9 @@ export default function App() {
         }
       } catch {
         // 离线或后端未启动时，前端无缝兜底
-      } finally {
-        if (force) setSyncingCloud(false);
       }
     },
-    [
-      blacklistMap,
-      checkedItemsMap,
-      customDishes,
-      editedDishesMap,
-      fridgeInventory,
-      ingredientBlacklistMap,
-      persistLocalPlan
-    ]
+    [persistLocalPlan]
   );
 
   useEffect(() => {
@@ -1272,10 +1286,10 @@ export default function App() {
                   }
                 }}
                 title="将当前设备的锁菜、新增菜品与黑名单立即同步到云端并拉取家人最新修改"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-[#EEF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-[#EEF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] transition-colors cursor-pointer shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
-                <span>{syncingCloud ? '同步中' : '多端同步'}</span>
+                <span>多端同步</span>
               </button>
 
               {lockedCount > 0 && (
