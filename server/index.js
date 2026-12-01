@@ -3,6 +3,7 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const { seedDishes } = require('./seedDishes');
+const { searchAndBuildAuthenticRecipe } = require('./onlineRecipeSearch');
 
 const app = express();
 const PORT = process.env.PORT || 3003;
@@ -1264,6 +1265,23 @@ app.post('/api/dishes', (req, res) => {
     customDishes: appState.customDishes,
     totalDishes: getAllDishes().length
   });
+});
+
+// 2.8 实时联网搜索菜谱与精准食材配料拆解接口（并发检索下厨房/全网菜谱 + 百道名菜标准原料库，映射山姆与盒马）
+app.post('/api/dishes/search-recipe', async (req, res) => {
+  const { dishName, slotType } = req.body || {};
+  if (!dishName || !String(dishName).trim()) {
+    return res.status(400).json({ error: '请提供菜品名称' });
+  }
+  try {
+    const recipeData = await searchAndBuildAuthenticRecipe(String(dishName).trim(), slotType);
+    if (!recipeData) {
+      return res.status(404).json({ error: '未能解析该菜品信息' });
+    }
+    res.json(recipeData);
+  } catch (err) {
+    res.status(500).json({ error: err.message || '联网检索菜谱失败' });
+  }
 });
 
 // 3. 获取当前周食谱 + 反推采购清单

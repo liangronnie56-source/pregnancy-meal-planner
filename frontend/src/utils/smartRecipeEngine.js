@@ -11,6 +11,245 @@
 
 const SPECIALTY_DISH_RECIPES = [
   {
+    matchKeywords: ['四喜烤麸', '本帮四喜烤麸', '蜜汁烤麸'],
+    slotType: 'semi',
+    category: '补钙高蛋白水产/豆蛋',
+    ironMg: 4.6,
+    calciumMg: 260,
+    prepTimeMinutes: 35,
+    nutritionBadges: ['🦴 高钙好吸收', '🩸 高能补铁'],
+    ingredients: [
+      {
+        name: '盒马日日鲜鲜烤麸',
+        amount: 250,
+        unit: 'g',
+        category: '豆制品',
+        store: '盒马',
+        recommendReason: '鲜烤麸高蛋白高植物铁钙，焯水挤压去酸后吸汁极佳'
+      },
+      {
+        name: '山姆精选干香菇与东北黑木耳（泡发）',
+        amount: 100,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆干香菇与秋木耳肉厚香气足，补铁润燥'
+      },
+      {
+        name: '山姆精选干黄花菜（金针菜）与去皮熟花生米',
+        amount: 80,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '正宗四喜烤麸标配辅料，黄花菜焯水后同焖香气浓郁'
+      }
+    ],
+    steps:
+      '1. 【烤麸焯水去酸】鲜烤麸切小方块，冷水下锅煮沸3分钟，捞出用流水反复挤压冲洗干净酸味并攥干；香菇、黑木耳、黄花菜泡发洗净（黄花菜去硬蒂沸水焯烫）。\n' +
+      '2. 【少油煎香】锅中放少许油，下烤麸块中小火翻炒至表层微黄发紧盛出。\n' +
+      '3. 【四喜同焖】锅留底油爆香八角1颗与姜片，下香菇、木耳、黄花菜、花生米与烤麸，加生抽、老抽、少许冰糖和温水，小火慢焖25分钟至汤汁浓稠收汁。',
+    nannyNote:
+      '本帮名菜孕期控糖版：冰糖减半，黄花菜务必用干品泡发并彻底焯熟；烤麸吸满菌菇汁开胃又补铁钙。',
+    twoMealGuide: '中午一次焖好两顿份量；冷吃热吃皆宜，晚饭可直接上桌或微热。'
+  },
+  {
+    matchKeywords: ['地三鲜', '少油地三鲜'],
+    slotType: 'veg',
+    category: '江浙时令绿叶/高钙素菜',
+    ironMg: 2.4,
+    calciumMg: 120,
+    prepTimeMinutes: 20,
+    nutritionBadges: ['🥬 经典家常', '🌶️ 开胃解馋'],
+    ingredients: [
+      {
+        name: '盒马日日鲜紫皮长茄子',
+        amount: 250,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '盒马鲜嫩紫皮茄子皮薄肉细，富含花青素与维生素P'
+      },
+      {
+        name: '盒马黄心沙面土豆',
+        amount: 200,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '黄心土豆煎熟后外焦里糯'
+      },
+      {
+        name: '盒马微甜青椒/杭椒',
+        amount: 120,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '补充丰富天然维生素C，解腻提香'
+      }
+    ],
+    steps:
+      '1. 【切块免油炸预处理】茄子切滚刀块撒少许干淀粉抓匀锁水（防吸油）；土豆切滚刀块，青椒去籽切块。\n' +
+      '2. 【少油半煎熟】平底锅少油先将土豆块煎至表面金黄熟透，再下茄子块中小火煎软（比传统宽油炸减少80%油脂）。\n' +
+      '3. 【蒜香碗汁合炒】下入青椒块与蒜末翻炒断生，淋入碗汁（2勺生抽、半勺蚝油、少许淀粉水），大火翻炒均匀挂汁出锅。',
+    nannyNote: '孕期做地三鲜严禁重油深炸，采用“茄子拍薄粉平底锅少油煎软”法，好吃不腻且控脂。',
+    twoMealGuide: '快手时蔬建议现炒现吃，阿姨可中午切配好两顿份量分次快炒。'
+  },
+  {
+    matchKeywords: ['宫保鸡丁'],
+    slotType: 'meat',
+    category: '补铁核心主荤',
+    ironMg: 4.2,
+    calciumMg: 135,
+    prepTimeMinutes: 20,
+    nutritionBadges: ['🌶️ 开胃解馋', '🩸 高能补铁'],
+    ingredients: [
+      {
+        name: '山姆冰鲜去皮鸡腿肉',
+        amount: 320,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '山姆去皮鸡腿肉切丁滑炒比鸡胸肉更嫩滑多汁'
+      },
+      {
+        name: '盒马水果胡萝卜与黄瓜丁',
+        amount: 160,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '清爽脆嫩配菜，补充胡萝卜素与膳食纤维'
+      },
+      {
+        name: '山姆精选去皮熟花生米与大葱段',
+        amount: 70,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '出锅前加入脆花生米增香补蛋白'
+      }
+    ],
+    steps:
+      '1. 【鸡丁码味】鸡腿肉去皮切方丁，加葱姜水、半勺生抽、少许淀粉抓匀锁水；胡萝卜丁沸水焯烫1分钟，大葱切小段。\n' +
+      '2. 【调小荔枝口碗汁】碗中放2勺生抽、2勺香醋、半勺白糖、半勺淀粉与2勺清水调匀。\n' +
+      '3. 【急火快炒】热锅温油下鸡丁滑炒至100%全熟变白，下姜蒜、葱段、胡萝卜黄瓜丁翻炒，淋入碗汁大火收浓，最后倒入熟花生米翻匀出锅。',
+    nannyNote: '孕期宫保鸡丁免放干辣椒花椒呛锅，靠小荔枝口酸甜酱汁开胃下饭，鸡丁务必炒至中心全熟。',
+    twoMealGuide: '阿姨中午切好两顿鸡丁与配菜丁；分中晚两次现炒，花生米出锅前再放保持香脆。'
+  },
+  {
+    matchKeywords: ['松鼠桂鱼', '松鼠鳜鱼', '清蒸桂鱼', '清蒸鳜鱼'],
+    slotType: 'semi',
+    category: '补钙高蛋白水产/豆蛋',
+    ironMg: 3.2,
+    calciumMg: 260,
+    prepTimeMinutes: 30,
+    nutritionBadges: ['🦴 高钙好吸收', '🌶️ 开胃解馋'],
+    ingredients: [
+      {
+        name: '盒马鲜活鳜鱼（桂鱼）',
+        amount: 500,
+        unit: 'g',
+        category: '水产河鲜',
+        store: '盒马',
+        recommendReason: '盒马鲜活鳜鱼蒜瓣肉无小刺，高蛋白富含DHA'
+      },
+      {
+        name: '盒马沙瓤粉番茄（熬天然茄汁）与青豆仁',
+        amount: 250,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '用鲜番茄熬制天然茄汁代替高糖番茄沙司'
+      },
+      {
+        name: '山姆精选熟松子仁',
+        amount: 30,
+        unit: 'g',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '点缀提香、补充孕期优质坚果不饱和脂肪酸'
+      }
+    ],
+    steps:
+      '1. 【改刀去腥】鲜活鳜鱼宰杀洗净切花刀，用葱姜水浸渍10分钟去腥沥干。\n' +
+      '2. 【少油煎蒸代重油炸】孕期健康改良：拍薄层玉米淀粉，用平底锅少油煎定型或入沸水蒸锅大火蒸10分钟至100%全熟。\n' +
+      '3. 【鲜茄松子浇汁】另起锅将去皮番茄丁炒化出红沙，加少许香醋、生抽、焯熟青豆仁与水淀粉熬成天然酸甜茄汁，浇在鱼身上撒熟松子仁即可。',
+    nannyNote: '传统松鼠桂鱼重油重糖，孕期改用“少油煎蒸+鲜番茄熬汁”，既保留江南名菜酸甜松子果香，又控糖零油腻！',
+    twoMealGuide: '鱼肉鲜嫩少刺，建议中午现做现吃，晚饭可搭配同日炖汤。'
+  },
+  {
+    matchKeywords: ['响油鳝丝', '清炒鳝丝'],
+    slotType: 'meat',
+    category: '补铁核心主荤',
+    ironMg: 8.5,
+    calciumMg: 210,
+    prepTimeMinutes: 20,
+    nutritionBadges: ['🩸 高能补铁', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '盒马鲜活现划去骨黄鳝丝',
+        amount: 300,
+        unit: 'g',
+        category: '水产河鲜',
+        store: '盒马',
+        recommendReason: '黄鳝是江浙传统孕期补血补铁佳品，盒马当日鲜划去骨最放心'
+      },
+      {
+        name: '盒马太湖鲜茭白丝/春笋丝',
+        amount: 150,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '鲜甜茭白丝或笋丝与鳝丝同炒，爽口解腻'
+      }
+    ],
+    steps:
+      '1. 【沸水烫鳝去黏液】鲜划鳝丝放入加了姜片和少许香醋的沸水中焯烫30秒，捞出沥干去除表面黏液与土腥味；茭白切细丝焯水。\n' +
+      '2. 【浓汁焖烧】热锅温油爆香姜丝，下鳝丝与茭白丝大火翻炒，加生抽、少许老抽和半碗开水焖煮3分钟至100%熟透入味，勾薄芡装盘。\n' +
+      '3. 【蒜香点睛】中间撒上一小撮蒜末、葱花与少许白胡椒粉，淋1勺热亚麻籽油激香即可。',
+    nannyNote: '黄鳝必须选用当日鲜活现划的，且下锅前先用沸水加姜醋焯烫去黏液，焖煮确保100%熟透。',
+    twoMealGuide: '15分钟快手江南补铁名菜，适合中晚两顿合餐食用。'
+  },
+  {
+    matchKeywords: ['萝卜丝鲫鱼汤', '鲫鱼豆腐汤', '奶白鲫鱼汤'],
+    slotType: 'soup',
+    category: '滋补靓汤',
+    ironMg: 3.2,
+    calciumMg: 340,
+    prepTimeMinutes: 40,
+    nutritionBadges: ['🍲 浓白鲜汤', '🦴 高钙好吸收'],
+    ingredients: [
+      {
+        name: '盒马鲜活鲫鱼（宰杀去黑膜）',
+        amount: 450,
+        unit: 'g',
+        category: '水产河鲜',
+        store: '盒马',
+        recommendReason: '盒马鲜活鲫鱼现杀去腮去内脏，熬汤极鲜且高钙'
+      },
+      {
+        name: '盒马甜白萝卜丝/有机嫩豆腐',
+        amount: 250,
+        unit: 'g',
+        category: '鲜蔬豆品',
+        store: '盒马',
+        recommendReason: '白萝卜丝清甜顺气去腥，嫩豆腐提升汤品钙含量'
+      },
+      {
+        name: "山姆Member's Mark有机鲜鸡蛋（煎荷包蛋冲汤）",
+        amount: 2,
+        unit: '个',
+        category: '肉禽硬货',
+        store: '山姆',
+        recommendReason: '加两个煎全熟荷包蛋同煮，汤色瞬间雪白浓香'
+      }
+    ],
+    steps:
+      '1. 【去黑膜煎鱼】鲜鲫鱼彻底洗净腹内黑膜沥干；平底锅少油先煎2个全熟荷包蛋，再用底油将鲫鱼两面煎至微黄。\n' +
+      '2. 【沸水冲出奶白汤】加入姜片，直接冲入滚烫的开水（汤色瞬间变奶白），放入荷包蛋大火煮10分钟，转中小火炖15分钟。\n' +
+      '3. 【滤刺下萝卜丝】孕期防鱼刺妙招：用细漏勺将鱼汤过滤到砂锅中（或将整鱼装入煲汤袋），下入白萝卜丝/嫩豆腐块再煮10分钟至软透，少盐撒葱花出锅。',
+    nannyNote: '鲫鱼小刺较多，阿姨煲汤时强烈建议使用煲汤隔渣袋装鱼，或炖好后用细网漏勺过滤鱼汤再下萝卜丝豆腐，让孕妇大口喝汤吃荷包蛋完全不怕卡刺！',
+    twoMealGuide: '中午一锅煲好滤净鱼刺，盛出一半留晚饭直接复热。'
+  },
+  {
     matchKeywords: ['腌笃鲜', '春笋咸肉百叶结'],
     slotType: 'soup',
     category: '滋补靓汤',
@@ -1059,16 +1298,24 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     };
   }
 
-  // 1. 扫描菜名中命中的食材知识库词条
+  // 1. 扫描菜名中命中的精确食材词条（保留菜名中的真实食材名，绝不张冠李戴替换成其他鱼或蔬菜）
   const matchedItems = [];
-  const usedUpgradedNames = new Set();
+  const usedCoreKeywords = new Set();
 
   INGREDIENT_STORE_KNOWLEDGE.forEach((entry) => {
-    if (entry.keywords.some((kw) => cleanName.includes(kw))) {
-      if (!usedUpgradedNames.has(entry.upgradedName)) {
-        usedUpgradedNames.add(entry.upgradedName);
-        matchedItems.push(entry);
-      }
+    const hitKw = entry.keywords.find((kw) => cleanName.includes(kw));
+    if (hitKw && !usedCoreKeywords.has(hitKw)) {
+      usedCoreKeywords.add(hitKw);
+      const specificUpgradedName =
+        entry.keywords.length === 1
+          ? entry.upgradedName
+          : entry.store === '山姆'
+          ? `山姆精选${hitKw}`
+          : `盒马日日鲜${hitKw}`;
+      matchedItems.push({
+        ...entry,
+        upgradedName: specificUpgradedName
+      });
     }
   });
 
@@ -1101,11 +1348,11 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
     category = '江浙时令绿叶/高钙素菜';
   }
 
-  // 3. 构建黄金「山姆 + 盒马」食材配比清单（2人中晚两顿份量）
+  // 3. 构建真实匹配的「山姆 + 盒马」食材配比清单（绝不强塞与菜品无关的默认蔬菜）
   const ingredients = [];
 
   if (matchedItems.length > 0) {
-    matchedItems.slice(0, 3).forEach((item) => {
+    matchedItems.slice(0, 4).forEach((item) => {
       ingredients.push({
         name: item.upgradedName,
         amount: item.amount,
@@ -1125,47 +1372,6 @@ export function generateSmartRecipeByDishName(rawDishName = '', preferredSlotTyp
       store: fallbackRec.store,
       recommendReason: fallbackRec.reason
     });
-  }
-
-  if (ingredients.length === 1) {
-    const primary = ingredients[0];
-    if (primary.store === '山姆' && slotType === 'meat') {
-      ingredients.push({
-        name: '盒马温县铁棍山药/水果胡萝卜（配菜吸汁）',
-        amount: 200,
-        unit: 'g',
-        category: '鲜蔬豆品',
-        store: '盒马',
-        recommendReason: '盒马鲜切根茎蔬菜与山姆肉类同炖，荤素均衡解腻'
-      });
-    } else if (slotType === 'soup') {
-      ingredients.push({
-        name: '盒马温县铁棍山药/有机嫩豆腐',
-        amount: 220,
-        unit: 'g',
-        category: '鲜蔬豆品',
-        store: '盒马',
-        recommendReason: '盒马日日鲜配菜入汤，提升汤品钙含量与清甜度'
-      });
-    } else if (slotType === 'veg') {
-      ingredients.push({
-        name: '盒马淡干无盐深海虾皮（提鲜补钙）',
-        amount: 15,
-        unit: 'g',
-        category: '水产河鲜',
-        store: '盒马',
-        recommendReason: '素菜加一小把无盐虾皮或蒜末同炒，钙含量翻倍'
-      });
-    } else {
-      ingredients.push({
-        name: '盒马有机鲜芦笋/白口蘑（时令鲜配）',
-        amount: 180,
-        unit: 'g',
-        category: '鲜蔬豆品',
-        store: '盒马',
-        recommendReason: '盒马T-1晚鲜配时蔬，补充天然叶酸与维生素C'
-      });
-    }
   }
 
   ingredients.push({

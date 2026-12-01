@@ -188,3 +188,15 @@ export async function syncFridgeInventory(fridgeInventory = []) {
     body: JSON.stringify({ fridgeInventory })
   });
 }
+
+/**
+ * 13. 联网实时搜索菜品的真实食材配料与大厨分步做法（自动映射山姆/盒马）
+ * POST /api/dishes/search-recipe
+ * @param {Object} payload - { dishName, slotType }
+ */
+export async function searchOnlineRecipeByDishName({ dishName, slotType } = {}) {
+  return request('/dishes/search-recipe', {
+    method: 'POST',
+    body: JSON.stringify({ dishName, slotType })
+  });
+}
