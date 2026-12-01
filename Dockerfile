@@ -7,7 +7,8 @@ ENV NODE_ENV=development
 RUN npm config set registry https://registry.npmjs.org/
 COPY frontend/package*.json ./
 COPY frontend/ ./
-RUN npm install && \
+RUN echo "Build v3 - Multi-user cloud sync & lock persistence" && \
+    npm install && \
     npm install --save-dev vite@5.2.11 @vitejs/plugin-react@4.3.0 autoprefixer@10.4.19 postcss@8.4.38 tailwindcss@3.4.3 && \
     npm run build
 

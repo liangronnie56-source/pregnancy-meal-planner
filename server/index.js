@@ -13,9 +13,18 @@ app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ limit: '15mb', extended: true }));
 
+// 严禁浏览器与代理缓存任何 /api 接口响应，防止切换界面或轮询时读到旧缓存导致锁菜/新增菜品回滚
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  next();
+});
+
 // ================= GITHUB GIST CLOUD SYNC ENGINE =================
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 const GIST_FILENAME = 'plannerState.json';
+let gistSyncChain = Promise.resolve();
 
 
 // 周一至周五（工作日5天核心正餐统筹，兼容周末扩展）
@@ -550,10 +559,7 @@ function parseRawStateObject(raw = {}) {
   const mergedDishes = [...seedDishes, ...customDishes].map(d =>
     editedDishesMap[d.id] ? { ...d, ...editedDishesMap[d.id], id: d.id } : d
   );
-  const activeDishes = mergedDishes.filter(
-    d => !blacklist[d.id] && getMatchingBlacklistedIngredients(d, ingredientBlacklist).length === 0
-  );
-  const plan = hydrateWeeklyPlan(raw.plan, activeDishes.length >= 4 ? activeDishes : mergedDishes);
+  const plan = hydrateWeeklyPlan(raw.plan, mergedDishes);
   return {
     customDishes,
     editedDishesMap,
@@ -595,60 +601,96 @@ function serializeState(state) {
   );
 }
 
-async function syncStateToGist(serializedContent) {
-  if (!GITHUB_TOKEN) return;
-
-  const files = {
-    [GIST_FILENAME]: { content: serializedContent }
-  };
-
+/**
+ * 如果环境变量未手动填写 GIST_ID，自动通过 GITHUB_TOKEN 查找账号下已有的 plannerState.json Gist
+ */
+async function autoDiscoverExistingGistId() {
+  if (!GITHUB_TOKEN || process.env.GIST_ID) return process.env.GIST_ID || null;
   try {
-    if (process.env.GIST_ID) {
-      const res = await fetch(`https://api.github.com/gists/${process.env.GIST_ID}`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `token ${GITHUB_TOKEN}`,
-          'User-Agent': 'pregnancy-meal-planner',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ files })
-      });
-      if (res.ok) {
-        console.log('☁️ [Gist Sync] 孕期周食谱与采购数据已实时同步至 GitHub Cloud!');
-      } else {
-        console.error(`☁️ [Gist Sync] Failed to sync. Status: ${res.status}`);
+    const res = await fetch('https://api.github.com/gists?per_page=100', {
+      headers: {
+        'Authorization': `token ${GITHUB_TOKEN}`,
+        'User-Agent': 'pregnancy-meal-planner'
       }
-    } else {
-      console.log('☁️ [Gist Sync] Creating a new secret Gist for your pregnancy meal planner database...');
-      const res = await fetch('https://api.github.com/gists', {
-        method: 'POST',
-        headers: {
-          'Authorization': `token ${GITHUB_TOKEN}`,
-          'User-Agent': 'pregnancy-meal-planner',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          description: '好孕食光 · 孕期营养周食谱与采购统筹 APP 数据仓库 (请勿删除)',
-          public: false,
-          files
-        })
-      });
-
-      if (res.ok) {
-        const newGist = await res.json();
-        process.env.GIST_ID = newGist.id;
-        console.log(`\n======================================================`);
-        console.log(`🌟 [Gist Sync] New Secret Gist successfully created!`);
-        console.log(`👉 Please add this GIST_ID to your Render Environment Variables:`);
-        console.log(`👉 GIST_ID = ${newGist.id}`);
-        console.log(`======================================================\n`);
-      } else {
-        console.error('☁️ [Gist Sync] Failed to create Gist:', res.status);
-      }
+    });
+    if (!res.ok) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    const matched = list.find(
+      g =>
+        (g.files && g.files[GIST_FILENAME]) ||
+        (g.description && g.description.includes('好孕食光'))
+    );
+    if (matched?.id) {
+      process.env.GIST_ID = matched.id;
+      console.log(`🔍 [Gist Sync] 自动发现并绑定已有云端 Gist ID: ${matched.id}`);
+      return matched.id;
     }
   } catch (err) {
-    console.error('☁️ [Gist Sync] Async synchronization failed:', err.message);
+    console.error('⚠️ [Gist Sync] Auto-discover Gist failed:', err.message);
   }
+  return null;
+}
+
+function syncStateToGist(serializedContent) {
+  if (!GITHUB_TOKEN) return;
+
+  gistSyncChain = gistSyncChain
+    .then(async () => {
+      const files = {
+        [GIST_FILENAME]: { content: serializedContent }
+      };
+
+      if (!process.env.GIST_ID) {
+        await autoDiscoverExistingGistId();
+      }
+
+      if (process.env.GIST_ID) {
+        const res = await fetch(`https://api.github.com/gists/${process.env.GIST_ID}`, {
+          method: 'PATCH',
+          headers: {
+            'Authorization': `token ${GITHUB_TOKEN}`,
+            'User-Agent': 'pregnancy-meal-planner',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ files })
+        });
+        if (res.ok) {
+          console.log('☁️ [Gist Sync] 孕期周食谱与采购数据已实时同步至 GitHub Cloud!');
+        } else {
+          console.error(`☁️ [Gist Sync] Failed to sync. Status: ${res.status}`);
+        }
+      } else {
+        console.log('☁️ [Gist Sync] Creating a new secret Gist for your pregnancy meal planner database...');
+        const res = await fetch('https://api.github.com/gists', {
+          method: 'POST',
+          headers: {
+            'Authorization': `token ${GITHUB_TOKEN}`,
+            'User-Agent': 'pregnancy-meal-planner',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            description: '好孕食光 · 孕期营养周食谱与采购统筹 APP 数据仓库 (请勿删除)',
+            public: false,
+            files
+          })
+        });
+
+        if (res.ok) {
+          const newGist = await res.json();
+          process.env.GIST_ID = newGist.id;
+          console.log(`\n======================================================`);
+          console.log(`🌟 [Gist Sync] New Secret Gist successfully created!`);
+          console.log(`👉 GIST_ID = ${newGist.id}`);
+          console.log(`======================================================\n`);
+        } else {
+          console.error('☁️ [Gist Sync] Failed to create Gist:', res.status);
+        }
+      }
+    })
+    .catch(err => {
+      console.error('☁️ [Gist Sync] Async synchronization failed:', err.message);
+    });
 }
 
 function loadState() {
@@ -657,7 +699,7 @@ function loadState() {
     if (fs.existsSync(STATE_FILE)) {
       const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8'));
       const state = parseRawStateObject(raw);
-      saveState(state, { skipGistSync: true });
+      saveState(state, { skipGistSync: true, preserveTimestamp: true });
       return state;
     }
   } catch (err) {
@@ -705,7 +747,11 @@ async function loadDatabaseFromGist() {
   }
 
   if (!process.env.GIST_ID) {
-    console.log('⚠️ [Gist Sync] GIST_ID not set. A new secret Gist will be automatically created on first database write.');
+    await autoDiscoverExistingGistId();
+  }
+
+  if (!process.env.GIST_ID) {
+    console.log('⚠️ [Gist Sync] GIST_ID not set yet. A new secret Gist will be automatically created on first database write.');
     return;
   }
 
@@ -757,12 +803,18 @@ function getAllDishes(includeBlacklisted = false) {
   return includeBlacklisted ? merged : merged.filter(d => !d.blacklisted);
 }
 
-function replaceAnyBlacklistedDishesInPlan() {
+function replaceAnyBlacklistedDishesInPlan(explicitBlockedDishId = null) {
   const activePool = getAllDishes(false);
   const allMap = new Map(getAllDishes(true).map(d => [d.id, d]));
+  const locks = appState.lockedSlots || {};
   (appState.plan.days || []).forEach(day => {
     ['meat', 'semi', 'veg', 'soup'].forEach(slotKey => {
+      const lockKey = `${day.dayKey}:${slotKey}`;
       const currentId = day.meals?.[slotKey];
+      // 若该槽位已被用户锁定，且并非用户刚刚主动拉黑的这道菜本身，则严格保护锁定菜品不被替换
+      if (locks[lockKey] && currentId !== explicitBlockedDishId) {
+        return;
+      }
       const currentDish = allMap.get(currentId);
       if (currentDish?.blacklisted) {
         const replacement =
@@ -774,6 +826,31 @@ function replaceAnyBlacklistedDishesInPlan() {
       }
     });
   });
+}
+
+function buildFullStatePayload() {
+  const allDishesForHydration = getAllDishes(true);
+  const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishesForHydration);
+  appState.plan = hydratedPlan;
+  const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
+
+  return {
+    updatedAt: appState.updatedAt,
+    plan: hydratedPlan,
+    shoppingList,
+    customDishes: appState.customDishes || [],
+    editedDishesMap: appState.editedDishesMap || {},
+    blacklistMap: appState.blacklist || {},
+    ingredientBlacklist: appState.ingredientBlacklist || {},
+    fridgeInventory: appState.fridgeInventory || [],
+    lockedSlots: appState.lockedSlots || {},
+    checkedItems: appState.checkedItems || {},
+    meta: {
+      daysOfWeek: DAYS_OF_WEEK,
+      mealTypes: MEAL_TYPES,
+      targets: NUTRITION_TARGETS
+    }
+  };
 }
 
 // ==========================================
@@ -793,30 +870,100 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// 1.5 全量云端状态同步接口（供家庭多部手机实时拉取完整一致的菜单、采购勾选、锁菜、私房菜、冰箱库存与黑名单）
+// 1.5 全量云端状态同步接口（供家庭多部手机/电脑实时拉取完整一致的菜单、采购勾选、锁菜、私房菜、冰箱库存与黑名单）
 app.get('/api/state', (req, res) => {
-  const allDishes = getAllDishes();
-  const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishes);
-  appState.plan = hydratedPlan;
-  const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
+  res.json(buildFullStatePayload());
+});
 
-  res.json({
-    updatedAt: appState.updatedAt,
-    plan: hydratedPlan,
-    shoppingList,
-    customDishes: appState.customDishes || [],
-    editedDishesMap: appState.editedDishesMap || {},
-    blacklistMap: appState.blacklist || {},
-    ingredientBlacklist: appState.ingredientBlacklist || {},
-    fridgeInventory: appState.fridgeInventory || [],
-    lockedSlots: appState.lockedSlots || {},
-    checkedItems: appState.checkedItems || {},
-    meta: {
-      daysOfWeek: DAYS_OF_WEEK,
-      mealTypes: MEAL_TYPES,
-      targets: NUTRITION_TARGETS
+// 1.6 多端双向合并与强制推送同步接口（将某台电脑/手机本地已有的自定义菜品、黑名单、锁菜等合并同步到云端服务器）
+app.post('/api/state/sync', (req, res) => {
+  const {
+    customDishes,
+    editedDishesMap,
+    blacklistMap,
+    ingredientBlacklist,
+    fridgeInventory,
+    lockedSlots,
+    checkedItems,
+    planDays
+  } = req.body || {};
+
+  let changed = false;
+
+  // 合并自定义私房菜（按 id 去重合并，防止多端新增菜品互相覆盖）
+  if (Array.isArray(customDishes) && customDishes.length > 0) {
+    const existingIds = new Set((appState.customDishes || []).map(d => d.id));
+    customDishes.forEach(d => {
+      if (d && d.id && d.name && !existingIds.has(d.id)) {
+        appState.customDishes.push(d);
+        existingIds.add(d.id);
+        changed = true;
+      }
+    });
+  }
+
+  // 合并编辑过的菜品覆写
+  if (editedDishesMap && typeof editedDishesMap === 'object' && Object.keys(editedDishesMap).length > 0) {
+    appState.editedDishesMap = {
+      ...(appState.editedDishesMap || {}),
+      ...editedDishesMap
+    };
+    changed = true;
+  }
+
+  // 合并菜品黑名单
+  if (blacklistMap && typeof blacklistMap === 'object' && Object.keys(blacklistMap).length > 0) {
+    appState.blacklist = {
+      ...(appState.blacklist || {}),
+      ...blacklistMap
+    };
+    changed = true;
+  }
+
+  // 合并食材黑名单
+  if (ingredientBlacklist && typeof ingredientBlacklist === 'object' && Object.keys(ingredientBlacklist).length > 0) {
+    appState.ingredientBlacklist = {
+      ...(appState.ingredientBlacklist || {}),
+      ...ingredientBlacklist
+    };
+    changed = true;
+  }
+
+  // 合并冰箱库存
+  if (Array.isArray(fridgeInventory) && fridgeInventory.length > 0 && (!appState.fridgeInventory || appState.fridgeInventory.length === 0)) {
+    appState.fridgeInventory = fridgeInventory;
+    changed = true;
+  }
+
+  // 合并锁菜状态
+  if (lockedSlots && typeof lockedSlots === 'object') {
+    if (Object.keys(lockedSlots).length > 0 && Object.keys(appState.lockedSlots || {}).length === 0) {
+      appState.lockedSlots = lockedSlots;
+      changed = true;
     }
-  });
+  }
+
+  // 合并采购勾选
+  if (checkedItems && typeof checkedItems === 'object' && Object.keys(checkedItems).length > 0) {
+    appState.checkedItems = {
+      ...(appState.checkedItems || {}),
+      ...checkedItems
+    };
+    changed = true;
+  }
+
+  if (Array.isArray(planDays) && planDays.length > 0 && (!appState.plan || !appState.plan.days)) {
+    appState.plan = hydrateWeeklyPlan({ days: planDays }, getAllDishes(true));
+    changed = true;
+  }
+
+  if (changed) {
+    replaceAnyBlacklistedDishesInPlan();
+    appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
+    saveState(appState);
+  }
+
+  res.json(buildFullStatePayload());
 });
 
 // 2. 获取全部 28+ 道私房菜谱库（支持按槽位类型 slotType/mealType、分类 category、关键词、山姆/盒马筛选，以及返回黑名单列表）
@@ -894,7 +1041,7 @@ app.put('/api/dishes/:id', (req, res) => {
     };
   }
 
-  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(false));
+  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
   saveState(appState);
 
   const updatedDish = getAllDishes(true).find(d => d.id === id);
@@ -902,6 +1049,8 @@ app.put('/api/dishes/:id', (req, res) => {
     message: `已保存对「${updatedDish.name}」的修改`,
     updatedAt: appState.updatedAt,
     dish: updatedDish,
+    editedDishesMap: appState.editedDishesMap,
+    customDishes: appState.customDishes,
     plan: appState.plan
   });
 });
@@ -947,12 +1096,12 @@ app.post('/api/dishes/blacklist', (req, res) => {
       });
     }
 
-    replaceAnyBlacklistedDishesInPlan();
+    replaceAnyBlacklistedDishesInPlan(dishId);
   } else {
     delete appState.blacklist[dishId];
   }
 
-  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(false));
+  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
   saveState(appState);
 
   res.json({
@@ -1008,7 +1157,7 @@ app.post('/api/ingredients/blacklist', (req, res) => {
     replaceAnyBlacklistedDishesInPlan();
   }
 
-  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(false));
+  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
   saveState(appState);
 
   res.json({
@@ -1100,38 +1249,26 @@ app.post('/api/dishes', (req, res) => {
     nannyNote: nannyNote || '孕妇食用请确保食材新鲜、彻底熟透、控糖少盐。'
   };
 
-  appState.customDishes.push(newDish);
+  const existingIdx = (appState.customDishes || []).findIndex(d => d.id === newDish.id);
+  if (existingIdx >= 0) {
+    appState.customDishes[existingIdx] = newDish;
+  } else {
+    appState.customDishes.push(newDish);
+  }
   saveState(appState);
 
   res.status(201).json({
     message: '新增私房菜成功',
+    updatedAt: appState.updatedAt,
     dish: newDish,
+    customDishes: appState.customDishes,
     totalDishes: getAllDishes().length
   });
 });
 
 // 3. 获取当前周食谱 + 反推采购清单
 const handleGetPlan = (req, res) => {
-  const allDishes = getAllDishes();
-  const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishes);
-  appState.plan = hydratedPlan;
-  const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
-
-  res.json({
-    updatedAt: appState.updatedAt,
-    plan: hydratedPlan,
-    shoppingList,
-    lockedSlots: appState.lockedSlots || {},
-    checkedItems: appState.checkedItems || {},
-    customDishes: appState.customDishes || [],
-    editedDishesMap: appState.editedDishesMap || {},
-    blacklistMap: appState.blacklist || {},
-    meta: {
-      daysOfWeek: DAYS_OF_WEEK,
-      mealTypes: MEAL_TYPES,
-      targets: NUTRITION_TARGETS
-    }
-  });
+  res.json(buildFullStatePayload());
 };
 
 app.get('/api/plan', handleGetPlan);
@@ -1139,8 +1276,12 @@ app.get('/api/weekly-plan', handleGetPlan);
 
 // 4. 一键智能重新排菜（支持原生传入 lockedSlots 保留锁定的单日/单菜，也支持前端传入排好的 days 保证多端完全一致）
 const handleGeneratePlan = (req, res) => {
-  const { weekTitle, resetChecked = false, lockedSlots = {}, days } = req.body || {};
-  const allDishes = getAllDishes();
+  const { weekTitle, resetChecked = false, lockedSlots = {}, lockedSlotsMap, days } = req.body || {};
+  const allDishes = getAllDishes(false);
+
+  if (lockedSlotsMap && typeof lockedSlotsMap === 'object') {
+    appState.lockedSlots = lockedSlotsMap;
+  }
 
   let newRawPlan;
   if (Array.isArray(days) && days.length > 0) {
@@ -1153,7 +1294,7 @@ const handleGeneratePlan = (req, res) => {
     newRawPlan = generateSmartWeeklyPlan(allDishes, { weekTitle, lockedSlots });
   }
 
-  const hydratedPlan = hydrateWeeklyPlan(newRawPlan, allDishes);
+  const hydratedPlan = hydrateWeeklyPlan(newRawPlan, getAllDishes(true));
 
   appState.plan = hydratedPlan;
   if (resetChecked) {
@@ -1166,6 +1307,7 @@ const handleGeneratePlan = (req, res) => {
     message: '已为您智能重排周一至周五「一荤·一半荤·一素·一汤」黄金食谱',
     updatedAt: appState.updatedAt,
     plan: hydratedPlan,
+    lockedSlots: appState.lockedSlots || {},
     shoppingList
   });
 };
@@ -1188,8 +1330,17 @@ app.post('/api/plan/locks', (req, res) => {
 
 // 5. 单菜“换一换”（严格同类别自动替换：荤换荤、半荤换半荤、素换素、汤换汤）
 const handleSwapDish = (req, res) => {
-  const { dayIndex, dayKey, mealKey, targetDishId } = req.body || {};
-  const allDishes = getAllDishes();
+  const { dayIndex, dayKey, mealKey, targetDishId, targetDish } = req.body || {};
+  // 若传入了客户端新创建的自定义菜品对象但服务端尚未收录，自动收录到 customDishes
+  if (targetDish && targetDish.id && targetDish.name) {
+    const exists = getAllDishes(true).some(d => d.id === targetDish.id);
+    if (!exists) {
+      appState.customDishes.push(targetDish);
+    }
+  }
+
+  const allDishes = getAllDishes(false);
+  const allDishesForLookup = getAllDishes(true);
 
   let resolvedDayIndex = typeof dayIndex === 'number' ? dayIndex : -1;
   if (resolvedDayIndex < 0 && dayKey) {
@@ -1211,7 +1362,7 @@ const handleSwapDish = (req, res) => {
   let chosenDish = null;
 
   if (targetDishId) {
-    chosenDish = allDishes.find(d => d.id === targetDishId);
+    chosenDish = allDishesForLookup.find(d => d.id === targetDishId);
     if (!chosenDish) {
       return res.status(404).json({ error: `未找到指定的菜品 ID: ${targetDishId}` });
     }
@@ -1248,7 +1399,7 @@ const handleSwapDish = (req, res) => {
   }
 
   targetDay.meals[mealKey] = chosenDish.id;
-  appState.plan = hydrateWeeklyPlan(appState.plan, allDishes);
+  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
   saveState(appState);
 
   const shoppingList = buildShoppingList(appState.plan, appState.checkedItems);
@@ -1256,6 +1407,7 @@ const handleSwapDish = (req, res) => {
 
   res.json({
     message: `已将${targetDay.dayLabel}【${slotInfo?.shortLabel || mealKey}】更换为「${chosenDish.name}」`,
+    updatedAt: appState.updatedAt,
     swapped: {
       dayIndex: resolvedDayIndex,
       dayLabel: targetDay.dayLabel,
@@ -1274,7 +1426,7 @@ app.put('/api/plan/slot', handleSwapDish);
 
 // 6. 获取反推采购清单（山姆 + 盒马）
 app.get('/api/shopping-list', (req, res) => {
-  const allDishes = getAllDishes();
+  const allDishes = getAllDishes(true);
   const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishes);
   const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
   res.json(shoppingList);
@@ -1298,9 +1450,13 @@ app.post('/api/shopping-list/toggle', (req, res) => {
   }
 
   saveState(appState);
-  const hydratedPlan = hydrateWeeklyPlan(appState.plan, getAllDishes());
+  const hydratedPlan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
   const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
-  res.json(shoppingList);
+  res.json({
+    ...shoppingList,
+    updatedAt: appState.updatedAt,
+    checkedItems: appState.checkedItems
+  });
 });
 
 // ==========================================

@@ -8,8 +8,11 @@ const API_BASE = '/api';
 async function request(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
   const config = {
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
       ...(options.headers || {})
     },
     ...options
@@ -29,15 +32,26 @@ async function request(endpoint, options = {}) {
  * 1. 健康检查
  */
 export async function checkHealth() {
-  return request('/health');
+  return request(`/health?_t=${Date.now()}`);
 }
 
 /**
- * 1.5 获取云端全量同步状态（供家庭多手机实时同步食谱、锁菜、采购勾选、私房菜与黑名单）
+ * 1.5 获取云端全量同步状态（供家庭多手机/电脑实时同步食谱、锁菜、采购勾选、私房菜与黑名单）
  * GET /api/state
  */
 export async function fetchCloudState() {
-  return request('/state');
+  return request(`/state?_t=${Date.now()}`);
+}
+
+/**
+ * 1.6 将本地未同步的新增菜品、黑名单、锁菜、冰箱库存等双向合并推送到云端
+ * POST /api/state/sync
+ */
+export async function syncClientStateToServer(payload = {}) {
+  return request('/state/sync', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
 }
 
 /**
