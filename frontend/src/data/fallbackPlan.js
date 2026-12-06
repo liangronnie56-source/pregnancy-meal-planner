@@ -611,58 +611,138 @@ export const SEED_DISHES_28 = [
 ];
 
 export const DEFAULT_WEEKDAY_CONFIG = [
+  // ================= 第一周（Week 1 · 周一至周五） =================
   {
     dayIndex: 0,
+    weekNum: 1,
     dayKey: 'mon',
-    dayLabel: '周一',
+    shortLabel: '周一',
+    dayLabel: '第一周·周一',
     meals: { meat: 'dish-01', semi: 'dish-09', veg: 'dish-21', soup: 'dish-25' }
   },
   {
     dayIndex: 1,
+    weekNum: 1,
     dayKey: 'tue',
-    dayLabel: '周二',
+    shortLabel: '周二',
+    dayLabel: '第一周·周二',
     meals: { meat: 'dish-02', semi: 'dish-17', veg: 'dish-22', soup: 'dish-26' }
   },
   {
     dayIndex: 2,
+    weekNum: 1,
     dayKey: 'wed',
-    dayLabel: '周三',
+    shortLabel: '周三',
+    dayLabel: '第一周·周三',
     meals: { meat: 'dish-04', semi: 'dish-11', veg: 'dish-23', soup: 'dish-28' }
   },
   {
     dayIndex: 3,
+    weekNum: 1,
     dayKey: 'thu',
-    dayLabel: '周四',
+    shortLabel: '周四',
+    dayLabel: '第一周·周四',
     meals: { meat: 'dish-03', semi: 'dish-19', veg: 'dish-24', soup: 'dish-27' }
   },
   {
     dayIndex: 4,
+    weekNum: 1,
     dayKey: 'fri',
-    dayLabel: '周五',
+    shortLabel: '周五',
+    dayLabel: '第一周·周五',
     meals: { meat: 'dish-05', semi: 'dish-15', veg: 'dish-21', soup: 'dish-25' }
+  },
+  // ================= 第二周（Week 2 · 下周一至下周五） =================
+  {
+    dayIndex: 5,
+    weekNum: 2,
+    dayKey: 'w2_mon',
+    shortLabel: '周一',
+    dayLabel: '第二周·周一',
+    meals: { meat: 'dish-06', semi: 'dish-10', veg: 'dish-22', soup: 'dish-26' }
+  },
+  {
+    dayIndex: 6,
+    weekNum: 2,
+    dayKey: 'w2_tue',
+    shortLabel: '周二',
+    dayLabel: '第二周·周二',
+    meals: { meat: 'dish-07', semi: 'dish-12', veg: 'dish-23', soup: 'dish-27' }
+  },
+  {
+    dayIndex: 7,
+    weekNum: 2,
+    dayKey: 'w2_wed',
+    shortLabel: '周三',
+    dayLabel: '第二周·周三',
+    meals: { meat: 'dish-08', semi: 'dish-14', veg: 'dish-24', soup: 'dish-28' }
+  },
+  {
+    dayIndex: 8,
+    weekNum: 2,
+    dayKey: 'w2_thu',
+    shortLabel: '周四',
+    dayLabel: '第二周·周四',
+    meals: { meat: 'dish-02', semi: 'dish-16', veg: 'dish-21', soup: 'dish-25' }
+  },
+  {
+    dayIndex: 9,
+    weekNum: 2,
+    dayKey: 'w2_fri',
+    shortLabel: '周五',
+    dayLabel: '第二周·周五',
+    meals: { meat: 'dish-01', semi: 'dish-18', veg: 'dish-22', soup: 'dish-26' }
   }
 ];
 
-export function buildHydratedPlanFromConfig(dayConfigs = DEFAULT_WEEKDAY_CONFIG, allDishes = SEED_DISHES_28) {
+export const BASE_SLOT_KEYS = ['meat', 'semi', 'veg', 'soup'];
+
+export function buildHydratedPlanFromConfig(
+  dayConfigs = DEFAULT_WEEKDAY_CONFIG,
+  allDishes = SEED_DISHES_28
+) {
   const dishMap = new Map(allDishes.map((d) => [d.id, d]));
 
-  const days = dayConfigs.slice(0, 5).map((d, idx) => {
-    const rawMeals = d.meals || {};
-    // 兼容万一后端还是旧版 lunch/dinner 结构时，自动映射成具体的 meat/semi/veg/soup
-    const fallbackDay = DEFAULT_WEEKDAY_CONFIG[idx] || DEFAULT_WEEKDAY_CONFIG[0];
-    const resolvedIds = {
-      meat: dishMap.has(rawMeals.meat) ? rawMeals.meat : fallbackDay.meals.meat,
-      semi: dishMap.has(rawMeals.semi) ? rawMeals.semi : fallbackDay.meals.semi,
-      veg: dishMap.has(rawMeals.veg) ? rawMeals.veg : fallbackDay.meals.veg,
-      soup: dishMap.has(rawMeals.soup) ? rawMeals.soup : fallbackDay.meals.soup
-    };
+  const days = DEFAULT_WEEKDAY_CONFIG.map((fallbackDay, idx) => {
+    const existingDay =
+      (Array.isArray(dayConfigs)
+        ? dayConfigs.find((d) => d.dayKey === fallbackDay.dayKey) || dayConfigs[idx]
+        : null) || {};
+    const rawMeals = existingDay.meals || {};
+
+    const resolvedIds = {};
+    const activeSlotKeys = [];
+
+    // 1. 标准四菜槽位（支持被左滑删除 '__deleted__'）
+    BASE_SLOT_KEYS.forEach((slotKey) => {
+      const val = rawMeals[slotKey];
+      if (val === '__deleted__') {
+        resolvedIds[slotKey] = '__deleted__';
+      } else if (val && dishMap.has(val)) {
+        resolvedIds[slotKey] = val;
+        activeSlotKeys.push(slotKey);
+      } else {
+        resolvedIds[slotKey] = fallbackDay.meals[slotKey];
+        activeSlotKeys.push(slotKey);
+      }
+    });
+
+    // 2. 用户通过「+ 增加新菜品」额外添加的动态槽位 (extra_*)
+    Object.keys(rawMeals).forEach((k) => {
+      if (k.startsWith('extra_') && rawMeals[k] && rawMeals[k] !== '__deleted__') {
+        if (dishMap.has(rawMeals[k])) {
+          resolvedIds[k] = rawMeals[k];
+          activeSlotKeys.push(k);
+        }
+      }
+    });
 
     const mealsDetailed = {};
     let totalIron = 0;
     let totalCalcium = 0;
     let totalCalories = 0;
 
-    ['meat', 'semi', 'veg', 'soup'].forEach((slotKey) => {
+    activeSlotKeys.forEach((slotKey) => {
       const dish = dishMap.get(resolvedIds[slotKey]) || SEED_DISHES_28[0];
       mealsDetailed[slotKey] = {
         mealKey: slotKey,
@@ -674,13 +754,19 @@ export function buildHydratedPlanFromConfig(dayConfigs = DEFAULT_WEEKDAY_CONFIG,
       totalCalories += Number(dish.calories || 0);
     });
 
+    const vegName = mealsDetailed.veg?.dish?.name || '时令鲜蔬';
+    const soupName = mealsDetailed.soup?.dish?.name || '滋补汤品';
+
     return {
       dayIndex: idx,
-      dayKey: d.dayKey || fallbackDay.dayKey,
-      dayLabel: d.dayLabel || fallbackDay.dayLabel,
+      weekNum: fallbackDay.weekNum,
+      dayKey: fallbackDay.dayKey,
+      shortLabel: fallbackDay.shortLabel,
+      dayLabel: fallbackDay.dayLabel,
       meals: resolvedIds,
+      activeSlotKeys,
       mealsDetailed,
-      nannyDaySummary: `中午现炒「${mealsDetailed.veg.dish.name}」与快手菜，一锅慢炖「${mealsDetailed.soup.dish.name}」留晚饭复热，轻松管好孕妇+妈妈2人中晚两顿。`,
+      nannyDaySummary: `中午现炒「${vegName}」与快手菜，一锅慢炖「${soupName}」留晚饭复热，轻松管好孕妇+妈妈2人中晚两顿。`,
       nutrition: {
         ironMg: Number(totalIron.toFixed(1)),
         calciumMg: Math.round(totalCalcium),
@@ -693,18 +779,23 @@ export function buildHydratedPlanFromConfig(dayConfigs = DEFAULT_WEEKDAY_CONFIG,
 
   return {
     generatedAt: new Date().toISOString(),
-    weekTitle: '江浙沪孕期 · 周一至周五「一荤一半荤一素一汤」黄金食谱',
+    weekTitle: '江浙沪孕期 · 两周10日循环「一荤一半荤一素一汤」黄金食谱',
     targets: { dailyIronMg: 20, dailyCalciumMg: 800 },
     days
   };
 }
 
 const HEMA_ORDER_NIGHT_MAP = {
-  mon: '周日晚上（买周一鲜菜）',
-  tue: '周一晚上（买周二鲜菜）',
-  wed: '周二晚上（买周三鲜菜）',
-  thu: '周三晚上（买周四鲜菜）',
-  fri: '周四晚上（买周五鲜菜）'
+  mon: '第一周·周日晚上（买周一鲜菜）',
+  tue: '第一周·周一晚上（买周二鲜菜）',
+  wed: '第一周·周二晚上（买周三鲜菜）',
+  thu: '第一周·周三晚上（买周四鲜菜）',
+  fri: '第一周·周四晚上（买周五鲜菜）',
+  w2_mon: '第二周·周日晚上（买下周一鲜菜）',
+  w2_tue: '第二周·周一晚上（买下周二鲜菜）',
+  w2_wed: '第二周·周二晚上（买下周三鲜菜）',
+  w2_thu: '第二周·周三晚上（买下周四鲜菜）',
+  w2_fri: '第二周·周四晚上（买下周五鲜菜）'
 };
 
 const SLOT_SHORT_LABEL = {
@@ -715,19 +806,19 @@ const SLOT_SHORT_LABEL = {
 };
 
 /**
- * 根据当前周食谱实时反推：
- * 1. 山姆会员店「周2次分批备肉」清单（第一批：周日下单管周一至周三；第二批：周三晚下单管周四至周五）
- * 2. 盒马鲜生「T-1 每日买鲜菜」反推下单日历（周日晚买周一 ... 周四晚买周五）
+ * 根据当前双周食谱实时反推：
+ * 1. 山姆会员店「两周4批分批备肉」清单（第一周2批 + 第二周2批）
+ * 2. 盒马鲜生「T-1 每日买鲜菜」反推下单日历（覆盖第一周与第二周全部10个工作日）
  */
 export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
   const days = hydratedPlan?.days || [];
 
-  const buildSamBatch = (batchKey, batchTitle, orderTimeLabel, batchAdvice, targetDayKeys) => {
+  const buildSamBatch = (batchKey, weekNum, batchTitle, orderTimeLabel, batchAdvice, targetDayKeys) => {
     const map = new Map();
     days
       .filter((d) => targetDayKeys.includes(d.dayKey))
       .forEach((day) => {
-        ['meat', 'semi', 'veg', 'soup'].forEach((slotKey) => {
+        Object.keys(day.mealsDetailed || {}).forEach((slotKey) => {
           const dish = day.mealsDetailed?.[slotKey]?.dish;
           if (!dish) return;
           (dish.ingredients || [])
@@ -740,6 +831,7 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
                   id: itemId,
                   globalId,
                   batchKey,
+                  weekNum,
                   name: ing.name.trim(),
                   totalAmount: 0,
                   unit: ing.unit,
@@ -755,7 +847,7 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
                 dayKey: day.dayKey,
                 dayLabel: day.dayLabel,
                 mealKey: slotKey,
-                mealLabel: SLOT_SHORT_LABEL[slotKey] || slotKey,
+                mealLabel: SLOT_SHORT_LABEL[slotKey] || '✨ 加菜',
                 dishName: dish.name,
                 amount: ing.amount,
                 unit: ing.unit
@@ -767,6 +859,7 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
     const items = Array.from(map.values());
     return {
       batchKey,
+      weekNum,
       batchTitle,
       orderTimeLabel,
       batchAdvice,
@@ -780,24 +873,43 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
   const samBatches = [
     buildSamBatch(
       'batch1',
-      '第一批备肉：管周一至周三（3天正餐硬货）',
-      '📅 建议下单：周日白天 · 山姆极速达',
-      '一次性买齐前半周牛腩、黑猪肉、肋排、乌鸡及有机鸡蛋黄豆，按顿分装冷藏/微冻',
+      1,
+      '第一周·第1批：管本周一至周三（3天正餐硬货）',
+      '📅 建议下单：第一周·周日白天 · 山姆极速达',
+      '一次性买齐第一周前半周牛腩、黑猪肉、肋排、乌鸡及有机鸡蛋，按顿分装冷藏',
       ['mon', 'tue', 'wed']
     ),
     buildSamBatch(
       'batch2',
-      '第二批备肉：管周四至周五（2天正餐硬货）',
-      '📅 建议下单：周三晚间 · 山姆极速达',
-      '二次补货后半周牛柳、牛尾、肥牛卷等鲜肉，周2次分批备肉确保肉质鲜嫩不冻柴',
+      1,
+      '第一周·第2批：管本周四至周五（2天正餐硬货）',
+      '📅 建议下单：第一周·周三晚间 · 山姆极速达',
+      '二次补货第一周后半周牛柳、牛尾、肥牛卷等鲜肉，确保肉质鲜嫩不冻柴',
       ['thu', 'fri']
+    ),
+    buildSamBatch(
+      'batch3',
+      2,
+      '第二周·第1批：管下周一至周三（3天正餐硬货）',
+      '📅 建议下单：第二周·周日白天 · 山姆极速达',
+      '开启第二周循环备肉，买齐下周前半周主荤与炖汤肉禽硬货',
+      ['w2_mon', 'w2_tue', 'w2_wed']
+    ),
+    buildSamBatch(
+      'batch4',
+      2,
+      '第二周·第2批：管下周四至周五（2天正餐硬货）',
+      '📅 建议下单：第二周·周三晚间 · 山姆极速达',
+      '补齐第二周周四至周五所需山姆冷鲜肉禽硬货',
+      ['w2_thu', 'w2_fri']
     )
   ];
 
-  // 盒马 T-1 每日买鲜菜日历
+  // 盒马 T-1 每日买鲜菜日历（覆盖双周10天）
   const hemaDailyCalendar = days.map((day) => {
     const map = new Map();
-    ['meat', 'semi', 'veg', 'soup'].forEach((slotKey) => {
+    const activeKeys = Object.keys(day.mealsDetailed || {});
+    activeKeys.forEach((slotKey) => {
       const dish = day.mealsDetailed?.[slotKey]?.dish;
       if (!dish) return;
       (dish.ingredients || [])
@@ -809,9 +921,11 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
             map.set(itemId, {
               id: itemId,
               globalId,
+              weekNum: day.weekNum || (day.dayKey.startsWith('w2_') ? 2 : 1),
               dayKey: day.dayKey,
               dayLabel: day.dayLabel,
-              orderNightLabel: HEMA_ORDER_NIGHT_MAP[day.dayKey] || `前一天晚间（买${day.dayLabel}）`,
+              orderNightLabel:
+                HEMA_ORDER_NIGHT_MAP[day.dayKey] || `前一天晚间（买${day.dayLabel}）`,
               name: ing.name.trim(),
               totalAmount: 0,
               unit: ing.unit,
@@ -827,7 +941,7 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
             dayKey: day.dayKey,
             dayLabel: day.dayLabel,
             mealKey: slotKey,
-            mealLabel: SLOT_SHORT_LABEL[slotKey] || slotKey,
+            mealLabel: SLOT_SHORT_LABEL[slotKey] || '✨ 加菜',
             dishName: dish.name,
             amount: ing.amount,
             unit: ing.unit
@@ -837,10 +951,11 @@ export function buildShoppingDataFromPlan(hydratedPlan, checkedMap = {}) {
 
     const items = Array.from(map.values());
     return {
+      weekNum: day.weekNum || (day.dayKey.startsWith('w2_') ? 2 : 1),
       dayKey: day.dayKey,
       dayLabel: day.dayLabel,
       orderNightLabel: HEMA_ORDER_NIGHT_MAP[day.dayKey] || `前一天晚间（买${day.dayLabel}）`,
-      dishesSummary: ['meat', 'semi', 'veg', 'soup']
+      dishesSummary: activeKeys
         .map((k) => day.mealsDetailed?.[k]?.dish?.name)
         .filter(Boolean),
       totalCount: items.length,

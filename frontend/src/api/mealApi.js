@@ -101,13 +101,26 @@ export async function swapDishSlot(payload) {
 }
 
 /**
- * 6. 一键智能重排整周（原生支持传入 lockedSlots 保留锁定的单日/单菜，以及 days 保持多端一致）
- * @param {Object} options - { weekTitle, resetChecked, lockedSlots, days }
+ * 6. 一键智能重排或一键重置双周计划
  */
-export async function regenerateWeeklyPlan({ weekTitle, resetChecked = false, lockedSlots = {}, days } = {}) {
+export async function regenerateWeeklyPlan({
+  weekTitle,
+  resetChecked = false,
+  resetAll = false,
+  lockedSlots = {},
+  lockedSlotsMap,
+  days
+} = {}) {
   return request('/plan/generate', {
     method: 'POST',
-    body: JSON.stringify({ weekTitle, resetChecked, lockedSlots, days })
+    body: JSON.stringify({
+      weekTitle,
+      resetChecked,
+      resetAll,
+      lockedSlots,
+      lockedSlotsMap,
+      days
+    })
   });
 }
 

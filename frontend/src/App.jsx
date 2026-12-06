@@ -15,6 +15,9 @@ import {
   Refrigerator,
   Clock,
   RefreshCw,
+  RotateCcw,
+  Plus,
+  CalendarRange,
   ChevronsDownUp,
   ChevronsUpDown,
   ChevronDown,
@@ -59,27 +62,68 @@ const EDITED_DISHES_STORAGE_KEY = 'pregnancy_meal_planner_edited_dishes_v1';
 const BLACKLIST_STORAGE_KEY = 'pregnancy_meal_planner_blacklist_v1';
 const ING_BLACKLIST_STORAGE_KEY = 'pregnancy_meal_planner_ing_blacklist_v1';
 const FRIDGE_STORAGE_KEY = 'pregnancy_meal_planner_fridge_inventory_v1';
-const PLAN_CONFIG_STORAGE_KEY = 'pregnancy_meal_planner_day_config_v2';
+const PLAN_CONFIG_STORAGE_KEY = 'pregnancy_meal_planner_day_config_v3';
 const CHECKED_ITEMS_STORAGE_KEY = 'pregnancy_meal_planner_checked_items_v2';
+const CYCLE_ANCHOR_STORAGE_KEY = 'pregnancy_meal_planner_cycle_anchor_v1';
 
-const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+const WEEKDAY_KEYS = [
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'w2_mon',
+  'w2_tue',
+  'w2_wed',
+  'w2_thu',
+  'w2_fri'
+];
 const SLOT_KEYS = ['meat', 'semi', 'veg', 'soup'];
 
 const JS_DAY_META = [
-  { jsDay: 0, label: '星期日', short: '周日', weekdayKey: null, nextWeekdayKey: 'mon', nextWeekdayLabel: '周一' },
-  { jsDay: 1, label: '星期一', short: '周一', weekdayKey: 'mon', nextWeekdayKey: 'tue', nextWeekdayLabel: '周二' },
-  { jsDay: 2, label: '星期二', short: '周二', weekdayKey: 'tue', nextWeekdayKey: 'wed', nextWeekdayLabel: '周三' },
-  { jsDay: 3, label: '星期三', short: '周三', weekdayKey: 'wed', nextWeekdayKey: 'thu', nextWeekdayLabel: '周四' },
-  { jsDay: 4, label: '星期四', short: '周四', weekdayKey: 'thu', nextWeekdayKey: 'fri', nextWeekdayLabel: '周五' },
-  { jsDay: 5, label: '星期五', short: '周五', weekdayKey: 'fri', nextWeekdayKey: 'mon', nextWeekdayLabel: '下周一' },
-  { jsDay: 6, label: '星期六', short: '周六', weekdayKey: null, nextWeekdayKey: 'mon', nextWeekdayLabel: '周一' }
+  { jsDay: 0, label: '星期日', short: '周日', baseKey: null, nextBaseKey: 'mon', nextShort: '周一' },
+  { jsDay: 1, label: '星期一', short: '周一', baseKey: 'mon', nextBaseKey: 'tue', nextShort: '周二' },
+  { jsDay: 2, label: '星期二', short: '周二', baseKey: 'tue', nextBaseKey: 'wed', nextShort: '周三' },
+  { jsDay: 3, label: '星期三', short: '周三', baseKey: 'wed', nextBaseKey: 'thu', nextShort: '周四' },
+  { jsDay: 4, label: '星期四', short: '周四', baseKey: 'thu', nextBaseKey: 'fri', nextShort: '周五' },
+  { jsDay: 5, label: '星期五', short: '周五', baseKey: 'fri', nextBaseKey: 'mon', nextShort: '下周一' },
+  { jsDay: 6, label: '星期六', short: '周六', baseKey: null, nextBaseKey: 'mon', nextShort: '周一' }
 ];
 
+// 获取给定日期所在周（若为周六/周日则取下一周）的周一 00:00:00
+function getActiveOrUpcomingMonday(d = new Date()) {
+  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const jsDay = copy.getDay(); // 0=Sun, 1=Mon...6=Sat
+  if (jsDay === 0) {
+    copy.setDate(copy.getDate() + 1); // 周日 -> 明天（下周一）开启新一周
+  } else if (jsDay === 6) {
+    copy.setDate(copy.getDate() + 2); // 周六 -> 后天（下周一）开启新一周
+  } else {
+    copy.setDate(copy.getDate() - (jsDay - 1));
+  }
+  return copy;
+}
+
+function formatShortMonthDay(d) {
+  return `${d.getMonth() + 1}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export default function App() {
-  // 顶部四大核心模块 Tab：'plan'（每周食谱） | 'fridge'（冰箱库存消耗模式） | 'shopping'（反推采购单） | 'library'（大厨美食库 & 黑名单）
+  // 顶部四大核心模块 Tab：'plan'（两周循环食谱） | 'fridge'（冰箱库存消耗模式） | 'shopping'（反推采购单） | 'library'（大厨美食库 & 黑名单）
   const [activeMainTab, setActiveMainTab] = useState('plan');
 
-  // 实时时间指针状态（每30秒自动刷新，实时显示今天是星期几 & 明天是星期几）
+  // 双周循环起始基准日（默认以 2026-11-30 为第一周起点，每14天自动滚动，一键重置时更新为当前最新周一）
+  const [cycleAnchorTime, setCycleAnchorTime] = useState(() => {
+    try {
+      const saved = localStorage.getItem(CYCLE_ANCHOR_STORAGE_KEY);
+      if (saved) return Number(saved);
+    } catch {
+      // ignore
+    }
+    return new Date(2026, 10, 30).getTime(); // 2026-11-30 周一
+  });
+
+  // 实时时间指针状态（每30秒自动刷新，实时显示今天是星期几 & 明天是星期几，并自动衔接第一周/第二周）
   const [nowDate, setNowDate] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => {
@@ -90,9 +134,80 @@ export default function App() {
 
   const timePointer = useMemo(() => {
     const todayJs = nowDate.getDay();
-    const tomorrowJs = (todayJs + 1) % 7;
+    const tomorrowDate = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate() + 1
+    );
+    const tomorrowJs = tomorrowDate.getDay();
     const todayMeta = JS_DAY_META[todayJs] || JS_DAY_META[1];
     const tomorrowMeta = JS_DAY_META[tomorrowJs] || JS_DAY_META[2];
+
+    // 计算当前活跃周的周一（周六/周日过完第一周后，自动推进到新的一周）
+    const activeMonday = getActiveOrUpcomingMonday(nowDate);
+    const anchorMonday = getActiveOrUpcomingMonday(new Date(cycleAnchorTime));
+    const diffWeeks = Math.round(
+      (activeMonday.getTime() - anchorMonday.getTime()) / (7 * 86400000)
+    );
+    // 奇数周差代表已进入两周循环的「第二周」，偶数周差代表「第一周」
+    const activeCycleWeekNum = ((diffWeeks % 2) + 2) % 2 === 1 ? 2 : 1;
+
+    // 计算当前两周循环的 第一周周一 与 第二周周一 真实日期
+    const week1Monday =
+      activeCycleWeekNum === 1
+        ? activeMonday
+        : new Date(activeMonday.getFullYear(), activeMonday.getMonth(), activeMonday.getDate() - 7);
+    const week2Monday = new Date(
+      week1Monday.getFullYear(),
+      week1Monday.getMonth(),
+      week1Monday.getDate() + 7
+    );
+
+    const calendarDatesMap = {};
+    ['mon', 'tue', 'wed', 'thu', 'fri'].forEach((k, i) => {
+      const d1 = new Date(
+        week1Monday.getFullYear(),
+        week1Monday.getMonth(),
+        week1Monday.getDate() + i
+      );
+      const d2 = new Date(
+        week2Monday.getFullYear(),
+        week2Monday.getMonth(),
+        week2Monday.getDate() + i
+      );
+      calendarDatesMap[k] = formatShortMonthDay(d1);
+      calendarDatesMap[`w2_${k}`] = formatShortMonthDay(d2);
+    });
+
+    const todayDateStr = formatShortMonthDay(nowDate);
+    const tomorrowDateStr = formatShortMonthDay(tomorrowDate);
+
+    const todayWeekdayKey =
+      Object.keys(calendarDatesMap).find((k) => calendarDatesMap[k] === todayDateStr) ||
+      (todayMeta.baseKey
+        ? activeCycleWeekNum === 2
+          ? `w2_${todayMeta.baseKey}`
+          : todayMeta.baseKey
+        : null);
+
+    const tomorrowWeekdayKey =
+      Object.keys(calendarDatesMap).find((k) => calendarDatesMap[k] === tomorrowDateStr) ||
+      (tomorrowMeta.baseKey
+        ? activeCycleWeekNum === 2
+          ? `w2_${tomorrowMeta.baseKey}`
+          : tomorrowMeta.baseKey
+        : null);
+
+    const nextBase = tomorrowMeta.baseKey || todayMeta.nextBaseKey || 'mon';
+    const targetNextWeekdayKey =
+      tomorrowWeekdayKey ||
+      (activeCycleWeekNum === 2 ? `w2_${nextBase}` : nextBase);
+
+    const targetNextWeekdayLabel = `${
+      targetNextWeekdayKey.startsWith('w2_') ? '第二周·' : '第一周·'
+    }${tomorrowMeta.baseKey ? tomorrowMeta.short : todayMeta.nextShort || '周一'} (${
+      calendarDatesMap[targetNextWeekdayKey] || tomorrowDateStr
+    })`;
 
     const month = nowDate.getMonth() + 1;
     const date = nowDate.getDate();
@@ -102,18 +217,18 @@ export default function App() {
     return {
       dateText: `${month}月${date}日`,
       timeText: `${hours}:${minutes}`,
-      todayFullLabel: todayMeta.label,
+      activeCycleWeekNum,
+      calendarDatesMap,
+      todayFullLabel: `${todayMeta.label}`,
       todayLabel: todayMeta.short,
-      todayWeekdayKey: todayMeta.weekdayKey, // 'mon'~'fri' or null
-      tomorrowFullLabel: tomorrowMeta.label,
+      todayWeekdayKey,
+      tomorrowFullLabel: `${tomorrowMeta.label} (${tomorrowDateStr})`,
       tomorrowLabel: tomorrowMeta.short,
-      tomorrowWeekdayKey: tomorrowMeta.weekdayKey, // 'mon'~'fri' or null
-      targetNextWeekdayKey: tomorrowMeta.weekdayKey || todayMeta.nextWeekdayKey || 'mon',
-      targetNextWeekdayLabel: tomorrowMeta.weekdayKey
-        ? tomorrowMeta.short
-        : todayMeta.nextWeekdayLabel || '周一'
+      tomorrowWeekdayKey,
+      targetNextWeekdayKey,
+      targetNextWeekdayLabel
     };
-  }, [nowDate]);
+  }, [nowDate, cycleAnchorTime]);
 
   // 1. 本地自定义菜品
   const [customDishes, setCustomDishes] = useState(() => {
@@ -517,19 +632,28 @@ export default function App() {
     };
   }, [pullCloudState]);
 
-  // 提取周一至周五数据
+  // 提取两周循环（10个工作日：第一周 mon~fri + 第二周 w2_mon~w2_fri）数据并附带真实日历日期
   const weekdayDays = useMemo(() => {
     if (!plan?.days) return [];
-    return plan.days.filter((d, idx) => WEEKDAY_KEYS.includes(d.dayKey) || idx < 5);
-  }, [plan]);
+    return plan.days
+      .filter((d, idx) => WEEKDAY_KEYS.includes(d.dayKey) || idx < 10)
+      .map((d, idx) => ({
+        ...d,
+        weekNum: d.weekNum || (d.dayKey?.startsWith('w2_') || idx >= 5 ? 2 : 1),
+        shortLabel: d.shortLabel || d.dayLabel?.replace(/^第[一二]周·/, '') || d.dayLabel,
+        calendarDate: timePointer.calendarDatesMap?.[d.dayKey] || ''
+      }));
+  }, [plan, timePointer.calendarDatesMap]);
 
-  // 实时根据当前周一至周五食谱 + 勾选状态反推「山姆周2次备肉 + 盒马T-1每日买鲜菜」采购数据
+  // 实时根据当前两周食谱 + 勾选状态反推「山姆两周4批备肉 + 盒马T-1每日买鲜菜」采购数据
   const shoppingData = useMemo(() => {
     return buildShoppingDataFromPlan({ ...plan, days: weekdayDays }, checkedItemsMap);
   }, [plan, weekdayDays, checkedItemsMap]);
 
   const visibleDays = useMemo(() => {
     if (activeDayFilter === 'all') return weekdayDays;
+    if (activeDayFilter === 'week1') return weekdayDays.filter((d) => d.weekNum === 1);
+    if (activeDayFilter === 'week2') return weekdayDays.filter((d) => d.weekNum === 2);
     return weekdayDays.filter((d) => d.dayKey === activeDayFilter);
   }, [weekdayDays, activeDayFilter]);
 
@@ -539,11 +663,20 @@ export default function App() {
 
   const blacklistCount = useMemo(() => Object.keys(blacklistMap).length, [blacklistMap]);
 
+  const getActiveSlotsForDay = useCallback((dayObj) => {
+    if (!dayObj) return SLOT_KEYS;
+    const keys = Object.keys(dayObj.mealsDetailed || {});
+    return keys.length > 0 ? keys : SLOT_KEYS.filter((k) => dayObj.meals?.[k] !== '__deleted__');
+  }, []);
+
   const isFullDayLocked = useCallback(
     (dayKey) => {
-      return SLOT_KEYS.every((slotKey) => Boolean(lockedSlots[`${dayKey}:${slotKey}`]));
+      const dayObj = weekdayDays.find((d) => d.dayKey === dayKey);
+      const activeKeys = getActiveSlotsForDay(dayObj);
+      if (activeKeys.length === 0) return false;
+      return activeKeys.every((slotKey) => Boolean(lockedSlots[`${dayKey}:${slotKey}`]));
     },
-    [lockedSlots]
+    [lockedSlots, weekdayDays, getActiveSlotsForDay]
   );
 
   // 锁定/解锁单道菜（彻底移出 setState 内部副作用，立即持久化并加并发保护锁同步云端）
@@ -569,14 +702,16 @@ export default function App() {
     await runCloudMutation(() => syncLockedSlots(updated));
   };
 
-  // 锁定/解锁整日四道菜
+  // 锁定/解锁整日菜品
   const handleToggleDayLock = async (dayKey, dayLabel) => {
     const prev = lockedSlotsRef.current || {};
-    const currentlyAllLocked = SLOT_KEYS.every((slotKey) =>
-      Boolean(prev[`${dayKey}:${slotKey}`])
-    );
+    const dayObj = weekdayDays.find((d) => d.dayKey === dayKey);
+    const activeKeys = getActiveSlotsForDay(dayObj);
+    const currentlyAllLocked =
+      activeKeys.length > 0 &&
+      activeKeys.every((slotKey) => Boolean(prev[`${dayKey}:${slotKey}`]));
     const updated = { ...prev };
-    SLOT_KEYS.forEach((slotKey) => {
+    activeKeys.forEach((slotKey) => {
       const key = `${dayKey}:${slotKey}`;
       if (currentlyAllLocked) {
         delete updated[key];
@@ -594,9 +729,7 @@ export default function App() {
     }
 
     showToast(
-      currentlyAllLocked
-        ? `已解锁${dayLabel}整日菜单`
-        : `已锁定${dayLabel}整日「一荤一半荤一素一汤」`
+      currentlyAllLocked ? `已解锁${dayLabel}整日菜单` : `已锁定${dayLabel}整日菜单`
     );
 
     await runCloudMutation(() => syncLockedSlots(updated));
@@ -612,6 +745,68 @@ export default function App() {
     }
     showToast('已解锁全部菜品槽位');
     await runCloudMutation(() => syncLockedSlots({}));
+  };
+
+  // 单侧左滑删除某日某槽位菜品（即使已锁定也允许直接左滑删除并自动解除该槽位锁）
+  const handleDeleteDishSlot = async ({ dayIndex, dayKey, dayLabel, mealKey, dishName }) => {
+    const slotId = `${dayKey}:${mealKey}`;
+    if (lockedSlotsRef.current[slotId]) {
+      const nextLocks = { ...lockedSlotsRef.current };
+      delete nextLocks[slotId];
+      lockedSlotsRef.current = nextLocks;
+      setLockedSlots(nextLocks);
+      try {
+        localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(nextLocks));
+      } catch {
+        // ignore
+      }
+      runCloudMutation(() => syncLockedSlots(nextLocks));
+    }
+
+    const currentDays = plan.days.map((d) => ({
+      dayIndex: d.dayIndex,
+      dayKey: d.dayKey,
+      dayLabel: d.dayLabel,
+      meals: { ...d.meals }
+    }));
+    const idx =
+      typeof dayIndex === 'number' && dayIndex >= 0
+        ? dayIndex
+        : currentDays.findIndex((d) => d.dayKey === dayKey);
+    if (idx >= 0) {
+      if (String(mealKey).startsWith('extra_')) {
+        delete currentDays[idx].meals[mealKey];
+      } else {
+        currentDays[idx].meals[mealKey] = '__deleted__';
+      }
+      const nextPlan = buildHydratedPlanFromConfig(currentDays, allDishesWithEdits);
+      persistLocalPlan(nextPlan);
+    }
+
+    await runCloudMutation(() =>
+      swapDishSlot({
+        dayIndex,
+        dayKey,
+        mealKey,
+        deleteSlot: true
+      })
+    );
+
+    showToast(`已从${dayLabel}删除「${dishName || '该菜品'}」（可随时点击底部“+ 增加新菜品”补菜）`);
+  };
+
+  // 点击单日卡片底部的「+ 增加新菜品」按钮（若当日有被删空的标准槽位则优先补齐，否则新增 extra_* 槽位）
+  const handleOpenAddDishForDay = (day) => {
+    const deletedStandardSlot = SLOT_KEYS.find((k) => day.meals?.[k] === '__deleted__');
+    const targetMealKey = deletedStandardSlot || `extra_${Date.now()}`;
+    setPickerContext({
+      dayIndex: day.dayIndex,
+      dayKey: day.dayKey,
+      dayLabel: day.dayLabel,
+      mealKey: targetMealKey,
+      currentDishId: null,
+      isAddingNewSlot: true
+    });
   };
 
   // 勾选 / 取消勾选采购清单项
@@ -1014,18 +1209,18 @@ export default function App() {
     showToast(`已添加新菜「${finalDish.name}」并排入${dayLabel}`);
   };
 
-  // 一键智能重排整周（自动剔除黑名单菜品 + 保留锁定菜品）
+  // 一键智能重排双周（自动剔除黑名单菜品 + 保留锁定菜品与已加新菜）
   const handleSmartRegenerate = async () => {
     setRegenerating(true);
     try {
       const currentLocks = lockedSlotsRef.current || {};
       const lockedDishIdMap = {};
       weekdayDays.forEach((day) => {
-        SLOT_KEYS.forEach((mealKey) => {
+        Object.keys(day.mealsDetailed || {}).forEach((mealKey) => {
           const slotId = `${day.dayKey}:${mealKey}`;
           if (currentLocks[slotId]) {
             const dishId = day.meals?.[mealKey] || day.mealsDetailed?.[mealKey]?.dishId;
-            if (dishId) {
+            if (dishId && dishId !== '__deleted__') {
               lockedDishIdMap[slotId] = dishId;
             }
           }
@@ -1041,9 +1236,12 @@ export default function App() {
       };
 
       const usedCounts = new Map();
-      let liverUsed = Object.values(lockedDishIdMap).includes('dish-04');
+      let liverCount = Object.values(lockedDishIdMap).filter((id) => id === 'dish-04').length;
+
+      const existingDaysMap = new Map(weekdayDays.map((d) => [d.dayKey, d]));
 
       const newDayConfigs = DEFAULT_WEEKDAY_CONFIG.map((dayInfo, idx) => {
+        const prevDay = existingDaysMap.get(dayInfo.dayKey);
         const meals = {};
         SLOT_KEYS.forEach((slotKey) => {
           const lockKey = `${dayInfo.dayKey}:${slotKey}`;
@@ -1052,8 +1250,13 @@ export default function App() {
             usedCounts.set(meals[slotKey], (usedCounts.get(meals[slotKey]) || 0) + 1);
             return;
           }
+          // 若用户左滑删除了该槽位，重排时保持删除态（除非点击“一键重置计划”）
+          if (prevDay?.meals?.[slotKey] === '__deleted__') {
+            meals[slotKey] = '__deleted__';
+            return;
+          }
           let candidates = pools[slotKey].filter(
-            (d) => !(d.id === 'dish-04' && liverUsed)
+            (d) => !(d.id === 'dish-04' && liverCount >= 2)
           );
           candidates.sort(
             (a, b) => (usedCounts.get(a.id) || 0) - (usedCounts.get(b.id) || 0)
@@ -1061,7 +1264,14 @@ export default function App() {
           const chosen = candidates[0] || pools[slotKey][0] || activeAvailableDishes[0];
           meals[slotKey] = chosen.id;
           usedCounts.set(chosen.id, (usedCounts.get(chosen.id) || 0) + 1);
-          if (chosen.id === 'dish-04') liverUsed = true;
+          if (chosen.id === 'dish-04') liverCount += 1;
+        });
+
+        // 保留用户在该日手动增加的 extra_* 新菜品
+        Object.keys(prevDay?.meals || {}).forEach((k) => {
+          if (k.startsWith('extra_') && prevDay.meals[k] && prevDay.meals[k] !== '__deleted__') {
+            meals[k] = prevDay.meals[k];
+          }
         });
 
         return {
@@ -1086,17 +1296,91 @@ export default function App() {
 
       const keepCount = Object.keys(lockedDishIdMap).length;
       if (keepCount > 0) {
-        showToast(`智能重排完成（已保留 ${keepCount} 道锁菜，自动避开 ${blacklistCount} 道黑名单菜品）`);
+        showToast(
+          `两周循环智能重排完成（已保留 ${keepCount} 道锁菜，自动避开 ${blacklistCount} 道黑名单菜品）`
+        );
       } else {
-        showToast('已为您智能重排周一至周五食谱（已自动避开黑名单菜品）');
+        showToast('已为您智能重排两周10日循环食谱（已自动避开黑名单菜品）');
       }
     } finally {
       setRegenerating(false);
     }
   };
 
-  // Apple 2024 "Let Loose" 五日专属水彩渐变主题（对应邀请函中的绿、黄、珊瑚红、天蓝、暮紫五层艺术卷纸）
-  const DAY_ART_THEMES = {
+  // 一键重置计划（清空所有锁菜、清空已购勾选、恢复被删槽位、将双周起点推进到最新周一并生成全新两周10天食谱）
+  const handleResetPlan = async () => {
+    setRegenerating(true);
+    try {
+      const freshMonday = getActiveOrUpcomingMonday(new Date()).getTime();
+      setCycleAnchorTime(freshMonday);
+      try {
+        localStorage.setItem(CYCLE_ANCHOR_STORAGE_KEY, String(freshMonday));
+        localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify({}));
+        localStorage.setItem(CHECKED_ITEMS_STORAGE_KEY, JSON.stringify({}));
+      } catch {
+        // ignore
+      }
+
+      lockedSlotsRef.current = {};
+      setLockedSlots({});
+      setCheckedItemsMap({});
+
+      const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+      const pools = {
+        meat: shuffle(activeAvailableDishes.filter((d) => d.slotType === 'meat')),
+        semi: shuffle(activeAvailableDishes.filter((d) => d.slotType === 'semi')),
+        veg: shuffle(activeAvailableDishes.filter((d) => d.slotType === 'veg')),
+        soup: shuffle(activeAvailableDishes.filter((d) => d.slotType === 'soup'))
+      };
+
+      const usedCounts = new Map();
+      let liverCount = 0;
+
+      const freshDayConfigs = DEFAULT_WEEKDAY_CONFIG.map((dayInfo, idx) => {
+        const meals = {};
+        SLOT_KEYS.forEach((slotKey) => {
+          let candidates = pools[slotKey].filter(
+            (d) => !(d.id === 'dish-04' && liverCount >= 2)
+          );
+          candidates.sort(
+            (a, b) => (usedCounts.get(a.id) || 0) - (usedCounts.get(b.id) || 0)
+          );
+          const chosen = candidates[0] || pools[slotKey][0] || activeAvailableDishes[0];
+          meals[slotKey] = chosen.id;
+          usedCounts.set(chosen.id, (usedCounts.get(chosen.id) || 0) + 1);
+          if (chosen.id === 'dish-04') liverCount += 1;
+        });
+
+        return {
+          dayIndex: idx,
+          dayKey: dayInfo.dayKey,
+          dayLabel: dayInfo.dayLabel,
+          meals
+        };
+      });
+
+      const nextPlan = buildHydratedPlanFromConfig(freshDayConfigs, allDishesWithEdits);
+      persistLocalPlan(nextPlan);
+
+      await runCloudMutation(() =>
+        regenerateWeeklyPlan({
+          weekTitle: '江浙沪孕期 · 两周10日循环「一荤一半荤一素一汤」黄金食谱',
+          resetChecked: true,
+          resetAll: true,
+          lockedSlots: {},
+          lockedSlotsMap: {},
+          days: freshDayConfigs
+        })
+      );
+
+      showToast('已一键重置双周计划：锁菜与旧采购记录已清空，全新两周10日循环菜单已生成！');
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
+  // Apple 2024 "Let Loose" 十日（两周循环）专属水彩渐变主题
+  const BASE_DAY_ART_THEMES = {
     mon: {
       badgeBg: 'bg-gradient-to-br from-[#2ECC71] to-[#16A34A] text-white shadow-[0_3px_10px_rgba(34,197,94,0.3)]',
       topBorder: 'from-[#2ECC71] via-[#84CC16] to-[#FBBF24]',
@@ -1122,6 +1406,186 @@ export default function App() {
       topBorder: 'from-[#3B82F6] via-[#8B5CF6] to-[#EC4899]',
       statBg: 'bg-gradient-to-r from-[#F5F3FF] to-[#FDF4FF] border-[#DDD6FE]'
     }
+  };
+  const DAY_ART_THEMES = {
+    ...BASE_DAY_ART_THEMES,
+    w2_mon: BASE_DAY_ART_THEMES.mon,
+    w2_tue: BASE_DAY_ART_THEMES.tue,
+    w2_wed: BASE_DAY_ART_THEMES.wed,
+    w2_thu: BASE_DAY_ART_THEMES.thu,
+    w2_fri: BASE_DAY_ART_THEMES.fri
+  };
+
+  // 渲染单日 Bento 卡片函数（支持第一周与第二周复用）
+  const renderDayCard = (day) => {
+    const dayFullyLocked = isFullDayLocked(day.dayKey);
+    const tipOpen = Boolean(expandedDayTips[day.dayKey] || expandAllCards);
+    const artTheme = DAY_ART_THEMES[day.dayKey] || DAY_ART_THEMES.mon;
+    const isToday = day.dayKey === timePointer.todayWeekdayKey;
+    const isTomorrow = day.dayKey === timePointer.tomorrowWeekdayKey;
+    const activeSlotKeys = getActiveSlotsForDay(day);
+
+    return (
+      <div
+        key={day.dayKey}
+        className={`relative overflow-hidden rounded-[26px] border transition-all p-3.5 flex flex-col justify-between ${
+          isToday
+            ? 'bg-gradient-to-b from-[#F0FDF4]/95 to-white border-[#34D399] ring-2 ring-[#34D399]/30 shadow-[0_8px_26px_rgba(16,185,129,0.14)]'
+            : isTomorrow
+            ? 'bg-gradient-to-b from-[#F0F9FF]/95 to-white border-[#38BDF8] ring-2 ring-[#38BDF8]/30 shadow-[0_8px_26px_rgba(14,165,233,0.12)]'
+            : dayFullyLocked
+            ? 'bg-gradient-to-b from-[#FFFDF7] to-white border-[#F5B041] shadow-[0_6px_24px_rgba(245,158,11,0.12)]'
+            : 'bg-white/90 backdrop-blur-sm border-[#EAE6DF] shadow-[0_4px_20px_rgba(0,0,0,0.03)] hover:shadow-[0_10px_28px_rgba(244,63,94,0.08)]'
+        }`}
+      >
+        {/* 卡片顶部 Apple Let Loose 艺术彩带 */}
+        <div
+          className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${artTheme.topBorder}`}
+        />
+
+        <div className="pt-1">
+          {/* 单日头部 */}
+          <div className="pb-3 mb-3 border-b border-[#F2EFE9] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`w-7 h-7 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${artTheme.badgeBg}`}
+                >
+                  {day.shortLabel.replace('周', '')}
+                </span>
+                <div>
+                  <div className="flex items-center gap-1">
+                    <h3 className="text-[14px] font-extrabold text-[#1D1D1F] tracking-tight whitespace-nowrap">
+                      {day.dayLabel}
+                    </h3>
+                    {day.calendarDate && (
+                      <span className="text-[11px] font-bold text-[#6E6A63]">
+                        ({day.calendarDate})
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {isToday && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#10B981] text-white shadow-2xs">
+                    📍今天
+                  </span>
+                )}
+                {isTomorrow && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0284C7] text-white shadow-2xs">
+                    ⏭️明天
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleToggleDayLock(day.dayKey, day.dayLabel)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  dayFullyLocked
+                    ? 'bg-gradient-to-r from-[#F59E0B] to-[#EA580C] text-white shadow-2xs'
+                    : 'bg-[#F4F3EF] hover:bg-[#FFF3DA] text-[#6E6A63] hover:text-[#D97706]'
+                }`}
+                title={dayFullyLocked ? '解锁整日菜单' : '一键锁定整日菜单'}
+              >
+                {dayFullyLocked ? (
+                  <Lock className="w-3 h-3" />
+                ) : (
+                  <Unlock className="w-3 h-3" />
+                )}
+                <span>{dayFullyLocked ? '已锁整日' : '锁单日'}</span>
+              </button>
+            </div>
+
+            {/* 第二行：柔和艺术渐变铁/钙汇总条 */}
+            <div
+              className={`flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-xl border ${artTheme.statBg}`}
+            >
+              <div className="flex items-center gap-2 font-bold whitespace-nowrap">
+                <span className="text-[#C84332] inline-flex items-center gap-0.5">
+                  🩸铁 {day.nutrition?.ironMg}mg
+                </span>
+                <span className="text-[#D8D4CA]">·</span>
+                <span className="text-[#1E7E52] inline-flex items-center gap-0.5">
+                  🦴钙 {day.nutrition?.calciumMg}mg
+                </span>
+              </div>
+              <span className="text-[10px] text-[#1D8348] font-bold whitespace-nowrap">
+                {activeSlotKeys.length}道菜
+              </span>
+            </div>
+          </div>
+
+          {/* 每日菜品列表（支持单侧左滑删除菜品，即使在锁定状态下也可左滑删除） */}
+          <div className="space-y-2.5">
+            {activeSlotKeys.map((mealKey) => (
+              <DishSlotCard
+                key={`${day.dayKey}:${mealKey}`}
+                dayIndex={day.dayIndex}
+                dayKey={day.dayKey}
+                dayLabel={day.dayLabel}
+                mealKey={mealKey}
+                mealData={day.mealsDetailed?.[mealKey]}
+                isLocked={Boolean(lockedSlots[`${day.dayKey}:${mealKey}`])}
+                isSwapping={swappingSlotKey === `${day.dayKey}:${mealKey}`}
+                forceExpanded={expandAllCards}
+                onToggleLock={handleToggleLock}
+                onSwapDish={handleSwapDish}
+                onDeleteDishSlot={handleDeleteDishSlot}
+                onOpenPicker={(ctx) => setPickerContext(ctx)}
+                onOpenDetail={(dish, slotTitle) =>
+                  setDetailModal({ dish, slotTitle })
+                }
+                onQuickBlacklist={(dishObj) =>
+                  setBlacklistModalState({
+                    dish: dishObj,
+                    initialReason: '老婆孕期闻不惯/不爱吃'
+                  })
+                }
+              />
+            ))}
+
+            {/* 每日卡片底部：「+ 增加新菜品」按钮（支持补齐被左滑删除的菜，或额外加新菜） */}
+            <button
+              type="button"
+              onClick={() => handleOpenAddDishForDay(day)}
+              className="w-full py-2 px-3 rounded-2xl border border-dashed border-[#CBD5E1] hover:border-[#F43F5E] bg-[#FAF9F6] hover:bg-[#FFF1F2]/60 text-[#5A5853] hover:text-[#D94840] text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>增加新菜品</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 底部：可折叠的“一次做饭管中晚两顿”统筹指南 */}
+        <div className="mt-3 pt-2.5 border-t border-[#F2EFE9]">
+          <button
+            type="button"
+            onClick={() =>
+              setExpandedDayTips((prev) => ({
+                ...prev,
+                [day.dayKey]: !tipOpen
+              }))
+            }
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#FFF8EB] to-[#FFF0F5] hover:opacity-90 text-[11px] font-bold text-[#B95835] border border-[#F9DFC8] transition-all cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Utensils className="w-3 h-3 text-[#F59E0B]" />
+              阿姨两顿统筹提示
+            </span>
+            {tipOpen ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
+          {tipOpen && (
+            <p className="mt-1.5 px-2.5 py-2 rounded-xl bg-[#FFFDF9] border border-[#F5E8D8] text-[11px] text-[#5A5853] leading-relaxed animate-in fade-in duration-150">
+              {day.nannyDaySummary}
+            </p>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -1169,26 +1633,27 @@ export default function App() {
                     好孕食光
                   </h1>
                   <span className="text-xs font-semibold text-[#5A5853] hidden sm:inline">
-                    · 江浙沪孕期营养与鲜配灵感
+                    · 两周循环孕期营养统筹
                   </span>
-                  {/* 实时星期几时间指针胶囊 */}
+                  {/* 实时星期几与当前所处周次时间指针胶囊 */}
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-gradient-to-r from-[#ECFDF5] via-[#F0F9FF] to-[#FFFBEB] text-[#0F766E] border border-[#99F6E4] shadow-2xs">
                     <Clock className="w-3 h-3 text-[#0D9488]" />
                     <span>
-                      今天：{timePointer.todayFullLabel} · 明天：{timePointer.tomorrowFullLabel}（
-                      {timePointer.dateText} {timePointer.timeText}）
+                      今天：{timePointer.todayFullLabel} ({timePointer.dateText}) · 明天：
+                      {timePointer.tomorrowFullLabel} · 当前处于【第
+                      {timePointer.activeCycleWeekNum === 2 ? '二' : '一'}周】
                     </span>
                   </span>
                 </div>
                 <p className="text-[11px] text-[#78756E] mt-0.5">
-                  肉禽优先山姆 · 盒马T-1买鲜菜 · 冰箱库存消耗推荐 · 审菜/忌口食材黑名单
+                  两周10日循环不重样 · 单侧左滑删除菜品 · 每日自由加菜 · 全家多端实时同步
                 </p>
               </div>
             </div>
           </div>
 
-          {/* 右侧：彩色灵动分段 Tab + 艺术渐变重排按钮 */}
-          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
+          {/* 右侧：彩色灵动分段 Tab + 一键重置计划 + 智能重排按钮 */}
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
             <div className="inline-flex flex-wrap items-center bg-[#F2EFE9] p-1 rounded-2xl border border-[#E5E0D8] gap-1">
               <button
                 type="button"
@@ -1200,7 +1665,7 @@ export default function App() {
                 }`}
               >
                 <CalendarDays className="w-3.5 h-3.5 text-[#F43F5E]" />
-                <span>每周食谱</span>
+                <span>双周食谱</span>
               </button>
 
               <button
@@ -1256,8 +1721,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* 锁菜状态、手动多端同步按钮与一键重排按钮 */}
-            <div className="flex items-center gap-2">
+            {/* 锁菜状态、多端同步、一键重置计划与智能重排按钮 */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={syncingCloud}
@@ -1303,14 +1768,26 @@ export default function App() {
                 </button>
               )}
 
+              {/* 一键重置计划按钮 */}
+              <button
+                type="button"
+                disabled={regenerating}
+                onClick={handleResetPlan}
+                title="清空所有锁菜与采购勾选，开启全新一轮两周10日食谱计划"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full text-xs font-bold bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#E11D48] border border-[#FECDD3] transition-all disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>一键重置计划</span>
+              </button>
+
               <button
                 type="button"
                 disabled={regenerating}
                 onClick={handleSmartRegenerate}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-[#F97316] via-[#F43F5E] to-[#8B5CF6] hover:opacity-95 text-white shadow-[0_4px_14px_rgba(244,63,94,0.3)] transition-all disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-[#F97316] via-[#F43F5E] to-[#8B5CF6] hover:opacity-95 text-white shadow-[0_4px_14px_rgba(244,63,94,0.3)] transition-all disabled:opacity-50 cursor-pointer shrink-0"
               >
                 <Sparkles className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-                <span>{regenerating ? '正在重排...' : '智能重排整周'}</span>
+                <span>{regenerating ? '正在生成...' : '智能重排(保留锁菜)'}</span>
               </button>
             </div>
           </div>
@@ -1355,13 +1832,13 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Apple 2024 Let Loose 艺术标题区 + 实时今天/明天星期指针 */}
+            {/* Apple 2024 Let Loose 艺术标题区 + 两周为一循环切换器 */}
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-1.5">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#EAFAF1] via-[#FFF8E7] to-[#FFF0F5] border border-[#F3D8CE] text-[11px] font-bold text-[#C84332]">
-                    <Sparkles className="w-3 h-3 text-[#F59E0B]" />
-                    <span>2026 孕期膳食灵感 · 周一至周五</span>
+                    <CalendarRange className="w-3 h-3 text-[#F59E0B]" />
+                    <span>两周为一循环（10个工作日）· 跨周自动更新</span>
                   </span>
 
                   {/* 实时星期指针醒目提示条 */}
@@ -1381,14 +1858,14 @@ export default function App() {
                   </button>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#1D1D1F]">
-                  每周食谱一览
+                  双周循环食谱一览（第一周 + 第二周）
                 </h2>
                 <p className="text-xs text-[#6E6A63] mt-1">
-                  点击单道菜右上角 <strong>「⌄」</strong> 展开食材克重、自选替换与拉黑/拒吃食材操作；点击菜名直接查看大厨做法与视频。
+                  💡 <strong>单侧左滑任意菜品卡片</strong>（或点击卡片垃圾桶图标）即使在锁定状态下也可删除该菜；点击每日底部 <strong>「+ 增加新菜品」</strong> 可自由补菜或加菜。
                 </p>
               </div>
 
-              {/* 右侧：展开/收起全部详情按钮 + 周一至周五胶囊筛选器（带今天/明天指针） */}
+              {/* 右侧：展开/收起全部详情按钮 + 两周循环筛选器 */}
               <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
                 <button
                   type="button"
@@ -1407,212 +1884,90 @@ export default function App() {
                   <span>{expandAllCards ? '收起详情' : '展开详情'}</span>
                 </button>
 
-                <div className="inline-flex items-center bg-[#F2EFE9] p-1 rounded-full border border-[#E5E0D8]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveDayFilter('all')}
-                    className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                      activeDayFilter === 'all'
-                        ? 'bg-gradient-to-r from-[#F97316] to-[#F43F5E] text-white shadow-xs'
-                        : 'text-[#6E6A63] hover:text-[#1D1D1F]'
-                    }`}
-                  >
-                    全部五天
-                  </button>
-                  {weekdayDays.map((day) => {
-                    const hasAnyLock = SLOT_KEYS.some((k) => lockedSlots[`${day.dayKey}:${k}`]);
-                    const isToday = day.dayKey === timePointer.todayWeekdayKey;
-                    const isTomorrow = day.dayKey === timePointer.tomorrowWeekdayKey;
-                    return (
-                      <button
-                        key={day.dayKey}
-                        type="button"
-                        onClick={() => setActiveDayFilter(day.dayKey)}
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                          activeDayFilter === day.dayKey
-                            ? 'bg-gradient-to-r from-[#F97316] to-[#F43F5E] text-white shadow-xs'
-                            : 'text-[#6E6A63] hover:text-[#1D1D1F]'
-                        }`}
-                      >
-                        <span>{day.dayLabel}</span>
-                        {isToday && (
-                          <span className="text-[10px] px-1 rounded bg-[#10B981] text-white">
-                            今
-                          </span>
-                        )}
-                        {isTomorrow && (
-                          <span className="text-[10px] px-1 rounded bg-[#0284C7] text-white">
-                            明
-                          </span>
-                        )}
-                        {hasAnyLock && <Lock className="w-2.5 h-2.5 text-[#F59E0B]" />}
-                      </button>
-                    );
-                  })}
+                <div className="inline-flex items-center bg-[#F2EFE9] p-1 rounded-full border border-[#E5E0D8] gap-0.5">
+                  {[
+                    { key: 'all', label: '📅 两周全览(10天)' },
+                    {
+                      key: 'week1',
+                      label: `第一周${timePointer.activeCycleWeekNum === 1 ? '(当前周)' : ''}`
+                    },
+                    {
+                      key: 'week2',
+                      label: `第二周${timePointer.activeCycleWeekNum === 2 ? '(当前周)' : ''}`
+                    }
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setActiveDayFilter(tab.key)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 transition-all cursor-pointer ${
+                        activeDayFilter === tab.key
+                          ? 'bg-gradient-to-r from-[#F97316] to-[#F43F5E] text-white shadow-xs'
+                          : 'text-[#6E6A63] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
 
-            {/* 周一至周五 Bento 艺术卡片网格（5列响应式，每天自带专属柔和艺术渐变顶栏与今天/明天实时指针） */}
-            <div
-              className={`grid grid-cols-1 gap-4 mb-8 ${
-                activeDayFilter === 'all'
-                  ? 'md:grid-cols-2 xl:grid-cols-5'
-                  : 'max-w-2xl mx-auto'
-              }`}
-            >
-              {visibleDays.map((day) => {
-                const dayFullyLocked = isFullDayLocked(day.dayKey);
-                const tipOpen = Boolean(expandedDayTips[day.dayKey] || expandAllCards);
-                const artTheme = DAY_ART_THEMES[day.dayKey] || DAY_ART_THEMES.mon;
-                const isToday = day.dayKey === timePointer.todayWeekdayKey;
-                const isTomorrow = day.dayKey === timePointer.tomorrowWeekdayKey;
+            {/* 当选择「两周全览(all)」时，清晰分上下两排展示【第一周】与【第二周】可视化循环 */}
+            {activeDayFilter === 'all' ? (
+              <div className="space-y-7 mb-8">
+                {[1, 2].map((weekNum) => {
+                  const weekDaysList = weekdayDays.filter((d) => d.weekNum === weekNum);
+                  const isCurrentActiveWeek = timePointer.activeCycleWeekNum === weekNum;
+                  const startCal = weekDaysList[0]?.calendarDate || '';
+                  const endCal = weekDaysList[weekDaysList.length - 1]?.calendarDate || '';
 
-                return (
-                  <div
-                    key={day.dayKey}
-                    className={`relative overflow-hidden rounded-[26px] border transition-all p-3.5 flex flex-col justify-between ${
-                      isToday
-                        ? 'bg-gradient-to-b from-[#F0FDF4]/95 to-white border-[#34D399] ring-2 ring-[#34D399]/30 shadow-[0_8px_26px_rgba(16,185,129,0.14)]'
-                        : isTomorrow
-                        ? 'bg-gradient-to-b from-[#F0F9FF]/95 to-white border-[#38BDF8] ring-2 ring-[#38BDF8]/30 shadow-[0_8px_26px_rgba(14,165,233,0.12)]'
-                        : dayFullyLocked
-                        ? 'bg-gradient-to-b from-[#FFFDF7] to-white border-[#F5B041] shadow-[0_6px_24px_rgba(245,158,11,0.12)]'
-                        : 'bg-white/90 backdrop-blur-sm border-[#EAE6DF] shadow-[0_4px_20px_rgba(0,0,0,0.03)] hover:shadow-[0_10px_28px_rgba(244,63,94,0.08)]'
-                    }`}
-                  >
-                    {/* 卡片顶部 Apple Let Loose 艺术彩带 */}
-                    <div
-                      className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${artTheme.topBorder}`}
-                    />
-
-                    <div className="pt-1">
-                      {/* 单日头部 */}
-                      <div className="pb-3 mb-3 border-b border-[#F2EFE9] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className={`w-7 h-7 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${artTheme.badgeBg}`}
-                            >
-                              {day.dayLabel.replace('周', '')}
-                            </span>
-                            <h3 className="text-[15px] font-extrabold text-[#1D1D1F] tracking-tight whitespace-nowrap">
-                              {day.dayLabel}菜单
-                            </h3>
-                            {isToday && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#10B981] text-white shadow-2xs">
-                                📍今天
-                              </span>
-                            )}
-                            {isTomorrow && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0284C7] text-white shadow-2xs">
-                                ⏭️明天
-                              </span>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleToggleDayLock(day.dayKey, day.dayLabel)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-                              dayFullyLocked
-                                ? 'bg-gradient-to-r from-[#F59E0B] to-[#EA580C] text-white shadow-2xs'
-                                : 'bg-[#F4F3EF] hover:bg-[#FFF3DA] text-[#6E6A63] hover:text-[#D97706]'
+                  return (
+                    <div key={`cycle-week-${weekNum}`} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+                              weekNum === 1
+                                ? 'bg-gradient-to-r from-[#F97316] to-[#F43F5E] text-white'
+                                : 'bg-gradient-to-r from-[#3B82F6] to-[#8B5CF6] text-white'
                             }`}
-                            title={dayFullyLocked ? '解锁整日菜单' : '一键锁定整日菜单'}
                           >
-                            {dayFullyLocked ? (
-                              <Lock className="w-3 h-3" />
-                            ) : (
-                              <Unlock className="w-3 h-3" />
-                            )}
-                            <span>{dayFullyLocked ? '已锁整日' : '锁单日'}</span>
-                          </button>
-                        </div>
-
-                        {/* 第二行：柔和艺术渐变铁/钙汇总条 */}
-                        <div
-                          className={`flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-xl border ${artTheme.statBg}`}
-                        >
-                          <div className="flex items-center gap-2 font-bold whitespace-nowrap">
-                            <span className="text-[#C84332] inline-flex items-center gap-0.5">
-                              🩸铁 {day.nutrition?.ironMg}mg
-                            </span>
-                            <span className="text-[#D8D4CA]">·</span>
-                            <span className="text-[#1E7E52] inline-flex items-center gap-0.5">
-                              🦴钙 {day.nutrition?.calciumMg}mg
-                            </span>
-                          </div>
-                          <span className="text-[10px] text-[#1D8348] font-bold whitespace-nowrap">
-                            铁钙充沛
+                            第{weekNum === 1 ? '一' : '二'}周循环（{startCal} ~ {endCal}）
                           </span>
+                          {isCurrentActiveWeek && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#10B981] text-white">
+                              📍 当前所在周
+                            </span>
+                          )}
                         </div>
-                      </div>
-
-                      {/* 每日具体三菜一汤列表 */}
-                      <div className="space-y-2.5">
-                        {SLOT_KEYS.map((mealKey) => (
-                          <DishSlotCard
-                            key={`${day.dayKey}:${mealKey}`}
-                            dayIndex={day.dayIndex}
-                            dayKey={day.dayKey}
-                            dayLabel={day.dayLabel}
-                            mealKey={mealKey}
-                            mealData={day.mealsDetailed?.[mealKey]}
-                            isLocked={Boolean(lockedSlots[`${day.dayKey}:${mealKey}`])}
-                            isSwapping={swappingSlotKey === `${day.dayKey}:${mealKey}`}
-                            forceExpanded={expandAllCards}
-                            onToggleLock={handleToggleLock}
-                            onSwapDish={handleSwapDish}
-                            onOpenPicker={(ctx) => setPickerContext(ctx)}
-                            onOpenDetail={(dish, slotTitle) =>
-                              setDetailModal({ dish, slotTitle })
-                            }
-                            onQuickBlacklist={(dishObj) =>
-                              setBlacklistModalState({
-                                dish: dishObj,
-                                initialReason: '老婆孕期闻不惯/不爱吃'
-                              })
-                            }
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* 底部：可折叠的“一次做饭管中晚两顿”统筹指南 */}
-                    <div className="mt-3 pt-2.5 border-t border-[#F2EFE9]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedDayTips((prev) => ({
-                            ...prev,
-                            [day.dayKey]: !tipOpen
-                          }))
-                        }
-                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#FFF8EB] to-[#FFF0F5] hover:opacity-90 text-[11px] font-bold text-[#B95835] border border-[#F9DFC8] transition-all cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                          <Utensils className="w-3 h-3 text-[#F59E0B]" />
-                          阿姨两顿统筹提示
+                        <span className="text-xs text-[#6E6A63]">
+                          {weekNum === 1
+                            ? '第一周过完后自动无缝切入下方第二周菜单'
+                            : '第二周与第一周菜品智能错峰，两周10天循环不重样'}
                         </span>
-                        {tipOpen ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      {tipOpen && (
-                        <p className="mt-1.5 px-2.5 py-2 rounded-xl bg-[#FFFDF9] border border-[#F5E8D8] text-[11px] text-[#5A5853] leading-relaxed animate-in fade-in duration-150">
-                          {day.nannyDaySummary}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      </div>
 
-            {/* 营养统计总览 */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+                        {weekDaysList.map((day) => renderDayCard(day))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                className={`grid grid-cols-1 gap-4 mb-8 ${
+                  visibleDays.length > 1
+                    ? 'md:grid-cols-2 xl:grid-cols-5'
+                    : 'max-w-2xl mx-auto'
+                }`}
+              >
+                {visibleDays.map((day) => renderDayCard(day))}
+              </div>
+            )}
+
+            {/* 两周循环营养统计可视化总览 */}
             <NutritionOverview weekdayDays={weekdayDays} targets={targets} />
           </>
         )}

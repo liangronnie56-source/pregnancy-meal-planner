@@ -28,13 +28,18 @@ const GIST_FILENAME = 'plannerState.json';
 let gistSyncChain = Promise.resolve();
 
 
-// 周一至周五（工作日5天核心正餐统筹，兼容周末扩展）
+// 双周10个工作日循环（第一周 mon~fri + 第二周 w2_mon~w2_fri）
 const DAYS_OF_WEEK = [
-  { key: 'mon', label: '周一', short: '周一', hemaOrderNight: '周日晚上（买周一）' },
-  { key: 'tue', label: '周二', short: '周二', hemaOrderNight: '周一晚上（买周二）' },
-  { key: 'wed', label: '周三', short: '周三', hemaOrderNight: '周二晚上（买周三）' },
-  { key: 'thu', label: '周四', short: '周四', hemaOrderNight: '周三晚上（买周四）' },
-  { key: 'fri', label: '周五', short: '周五', hemaOrderNight: '周四晚上（买周五）' }
+  { key: 'mon', weekNum: 1, label: '第一周·周一', short: '周一', hemaOrderNight: '第一周·周日晚上（买周一）' },
+  { key: 'tue', weekNum: 1, label: '第一周·周二', short: '周二', hemaOrderNight: '第一周·周一晚上（买周二）' },
+  { key: 'wed', weekNum: 1, label: '第一周·周三', short: '周三', hemaOrderNight: '第一周·周二晚上（买周三）' },
+  { key: 'thu', weekNum: 1, label: '第一周·周四', short: '周四', hemaOrderNight: '第一周·周三晚上（买周四）' },
+  { key: 'fri', weekNum: 1, label: '第一周·周五', short: '周五', hemaOrderNight: '第一周·周四晚上（买周五）' },
+  { key: 'w2_mon', weekNum: 2, label: '第二周·周一', short: '周一', hemaOrderNight: '第二周·周日晚上（买下周一）' },
+  { key: 'w2_tue', weekNum: 2, label: '第二周·周二', short: '周二', hemaOrderNight: '第二周·周一晚上（买下周二）' },
+  { key: 'w2_wed', weekNum: 2, label: '第二周·周三', short: '周三', hemaOrderNight: '第二周·周二晚上（买下周三）' },
+  { key: 'w2_thu', weekNum: 2, label: '第二周·周四', short: '周四', hemaOrderNight: '第二周·周三晚上（买下周四）' },
+  { key: 'w2_fri', weekNum: 2, label: '第二周·周五', short: '周五', hemaOrderNight: '第二周·周四晚上（买下周五）' }
 ];
 
 // 每日固定「一荤 + 一半荤 + 一素 + 一汤」4 道菜（管孕妇+妈妈 2人中晚两顿）
@@ -196,36 +201,55 @@ function generateSmartWeeklyPlan(dishes = seedDishes, options = {}) {
 }
 
 /**
- * 兼容旧版存档：如果旧存档里只有 breakfast/lunch/snack/dinner 或超过5天，自动迁移到新版一荤一半荤一素一汤
+ * 兼容旧版存档并支持单槽位删除 ('__deleted__') 与动态新增菜品 ('extra_*')
  */
-function normalizeRawDayMeals(rawMeals = {}, dishes = seedDishes) {
-  if (rawMeals.meat && rawMeals.semi && rawMeals.veg && rawMeals.soup) {
-    return rawMeals;
+function normalizeRawDayMeals(rawMeals = {}, dishes = seedDishes, dayIndex = 0) {
+  const hasAnyModernKey =
+    rawMeals.meat !== undefined ||
+    rawMeals.semi !== undefined ||
+    rawMeals.veg !== undefined ||
+    rawMeals.soup !== undefined ||
+    Object.keys(rawMeals).some(k => k.startsWith('extra_'));
+
+  if (hasAnyModernKey) {
+    return { ...rawMeals };
   }
+
   const meatList = dishes.filter(d => resolveDishSlotType(d) === 'meat');
   const semiList = dishes.filter(d => resolveDishSlotType(d) === 'semi');
   const vegList = dishes.filter(d => resolveDishSlotType(d) === 'veg');
   const soupList = dishes.filter(d => resolveDishSlotType(d) === 'soup');
 
   return {
-    meat: meatList[0]?.id || 'dish-01',
-    semi: semiList[0]?.id || 'dish-09',
-    veg: vegList[0]?.id || 'dish-21',
-    soup: soupList[0]?.id || 'dish-25'
+    meat: meatList[dayIndex % Math.max(1, meatList.length)]?.id || 'dish-01',
+    semi: semiList[dayIndex % Math.max(1, semiList.length)]?.id || 'dish-09',
+    veg: vegList[dayIndex % Math.max(1, vegList.length)]?.id || 'dish-21',
+    soup: soupList[dayIndex % Math.max(1, soupList.length)]?.id || 'dish-25'
   };
 }
 
 function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
   const mealsDetailed = {};
+  const finalMeals = {};
+  const activeSlotKeys = [];
   let totalIronMg = 0;
   let totalCalciumMg = 0;
   let totalCalories = 0;
 
   MEAL_TYPES.forEach(({ key, shortLabel, label, desc, scheduleHint }) => {
     const dishId = mealIds[key];
+    if (dishId === '__deleted__') {
+      finalMeals[key] = '__deleted__';
+      return;
+    }
     const fallbackPool = seedDishes.filter(d => resolveDishSlotType(d) === key);
-    const dish = dishMap.get(dishId) || fallbackPool[0] || seedDishes[0];
+    const dish =
+      dishMap.get(dishId) ||
+      fallbackPool[dayIndex % Math.max(1, fallbackPool.length)] ||
+      seedDishes[0];
 
+    finalMeals[key] = dish.id;
+    activeSlotKeys.push(key);
     mealsDetailed[key] = {
       mealKey: key,
       shortLabel,
@@ -240,19 +264,43 @@ function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
     totalCalories += Number(dish.calories || 0);
   });
 
+  // 处理用户通过「+ 增加新菜品」额外添加的 extra_* 槽位
+  Object.keys(mealIds || {}).forEach(k => {
+    if (k.startsWith('extra_') && mealIds[k] && mealIds[k] !== '__deleted__') {
+      const dish = dishMap.get(mealIds[k]);
+      if (dish) {
+        finalMeals[k] = dish.id;
+        activeSlotKeys.push(k);
+        mealsDetailed[k] = {
+          mealKey: k,
+          shortLabel: '✨ 加菜',
+          mealLabel: '✨ 营养加菜 / 特色菜',
+          mealDesc: '家庭加菜调剂 · 丰富营养',
+          scheduleHint: '随正餐同享',
+          dishId: dish.id,
+          dish
+        };
+        totalIronMg += Number(dish.ironMg || 0);
+        totalCalciumMg += Number(dish.calciumMg || 0);
+        totalCalories += Number(dish.calories || 0);
+      }
+    }
+  });
+
+  const vegName = mealsDetailed.veg?.dish?.name || '时令鲜蔬';
+  const soupName = mealsDetailed.soup?.dish?.name || '滋补靓汤';
+
   return {
     dayIndex,
+    weekNum: dayInfo.weekNum || (dayIndex < 5 ? 1 : 2),
     dayKey: dayInfo.key,
+    shortLabel: dayInfo.short,
     dayLabel: dayInfo.label,
     hemaOrderNight: dayInfo.hemaOrderNight,
-    meals: {
-      meat: mealsDetailed.meat.dishId,
-      semi: mealsDetailed.semi.dishId,
-      veg: mealsDetailed.veg.dishId,
-      soup: mealsDetailed.soup.dishId
-    },
+    meals: finalMeals,
+    activeSlotKeys,
     mealsDetailed,
-    nannyDaySummary: `中午现炒「${mealsDetailed.veg.dish.name}」与快手菜，一锅慢炖「${mealsDetailed.soup.dish.name}」留晚饭复热，轻松管好孕妇+妈妈2人中晚两顿。`,
+    nannyDaySummary: `中午现炒「${vegName}」与快手菜，一锅慢炖「${soupName}」留晚饭复热，轻松管好孕妇+妈妈2人中晚两顿。`,
     nutrition: {
       ironMg: Number(totalIronMg.toFixed(1)),
       calciumMg: Math.round(totalCalciumMg),
@@ -266,19 +314,22 @@ function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
 function hydrateWeeklyPlan(rawPlan, dishes = seedDishes) {
   const dishMap = new Map(dishes.map(d => [d.id, d]));
 
-  // 检查是否需要从旧版 4 餐制自动升级为「一荤一半荤一素一汤」5天制
   const isLegacy =
     !rawPlan ||
     !Array.isArray(rawPlan.days) ||
     rawPlan.days.length === 0 ||
     !rawPlan.days[0].meals ||
-    !rawPlan.days[0].meals.meat;
+    (rawPlan.days[0].meals.meat === undefined &&
+      rawPlan.days[0].meals.semi === undefined);
 
   const basePlan = isLegacy ? generateSmartWeeklyPlan(dishes) : rawPlan;
 
   const days = DAYS_OF_WEEK.map((dayInfo, idx) => {
-    const existingDay = (basePlan.days || []).find(d => d.dayKey === dayInfo.key) || basePlan.days[idx] || {};
-    const normalizedMeals = normalizeRawDayMeals(existingDay.meals, dishes);
+    const existingDay =
+      (basePlan.days || []).find(d => d.dayKey === dayInfo.key) ||
+      basePlan.days[idx] ||
+      {};
+    const normalizedMeals = normalizeRawDayMeals(existingDay.meals, dishes, idx);
     return enrichDayPlan(dayInfo, idx, normalizedMeals, dishMap);
   });
 
@@ -288,13 +339,16 @@ function hydrateWeeklyPlan(rawPlan, dishes = seedDishes) {
 
   return {
     generatedAt: basePlan.generatedAt || new Date().toISOString(),
-    weekTitle: basePlan.weekTitle || '江浙沪孕期 · 周一至周五「一荤一半荤一素一汤」黄金食谱',
+    weekTitle: basePlan.weekTitle || '江浙沪孕期 · 两周10日循环「一荤一半荤一素一汤」黄金食谱',
     targets: NUTRITION_TARGETS,
     summary: {
       avgDailyIronMg: Number((totalWeekIron / (days.length || 1)).toFixed(1)),
       avgDailyCalciumMg: Math.round(totalWeekCalcium / (days.length || 1)),
       avgDailyCalories: Math.round(totalWeekCalories / (days.length || 1)),
-      totalDishesScheduled: days.length * 4
+      totalDishesScheduled: days.reduce(
+        (acc, d) => acc + Object.keys(d.mealsDetailed || {}).length,
+        0
+      )
     },
     days
   };
@@ -307,10 +361,11 @@ function buildShoppingList(hydratedPlan, checkedItems = {}) {
   const itemMap = new Map();
 
   hydratedPlan.days.forEach((day) => {
-    MEAL_TYPES.forEach(({ key, shortLabel }) => {
+    Object.keys(day.mealsDetailed || {}).forEach((key) => {
       const slot = day.mealsDetailed[key];
       if (!slot || !slot.dish) return;
       const dish = slot.dish;
+      const shortLabel = slot.shortLabel || '✨ 加菜';
 
       (dish.ingredients || []).forEach((ing) => {
         const store = ing.store || '盒马';
@@ -353,17 +408,16 @@ function buildShoppingList(hydratedPlan, checkedItems = {}) {
   const hemaItems = allItems.filter(i => i.store === '盒马');
   const homeItems = allItems.filter(i => i.store !== '山姆' && i.store !== '盒马');
 
-  // 山姆“周2次分批备肉”逻辑：
-  // 第一批（周日备货）：汇总周一至周三 (mon, tue, wed) 所需的山姆肉禽硬货
-  // 第二批（周三晚补货）：汇总周四至周五 (thu, fri) 所需的山姆肉禽硬货
   const buildSamBatch = (batchKey, batchTitle, batchAdvice, targetDayKeys) => {
     const batchMap = new Map();
     hydratedPlan.days
       .filter(d => targetDayKeys.includes(d.dayKey))
       .forEach(day => {
-        MEAL_TYPES.forEach(({ key, shortLabel }) => {
-          const dish = day.mealsDetailed[key]?.dish;
+        Object.keys(day.mealsDetailed || {}).forEach((key) => {
+          const slot = day.mealsDetailed[key];
+          const dish = slot?.dish;
           if (!dish) return;
+          const shortLabel = slot.shortLabel || '✨ 加菜';
           (dish.ingredients || [])
             .filter(ing => (ing.store || '盒马') === '山姆')
             .forEach(ing => {
@@ -413,24 +467,38 @@ function buildShoppingList(hydratedPlan, checkedItems = {}) {
   const samBatches = [
     buildSamBatch(
       'batch1',
-      '第一批：周日下单备肉（管周一至周三 · 3天正餐）',
-      '周末山姆极速达一次买齐前半周牛腩、黑猪肉、排骨、乌鸡与有机鸡蛋黄豆，冷鲜分装',
+      '第一周·第1批：周日下单备肉（管本周一至周三 · 3天正餐）',
+      '周末山姆极速达一次买齐第一周前半周牛腩、黑猪肉、排骨、乌鸡与有机鸡蛋，冷鲜分装',
       ['mon', 'tue', 'wed']
     ),
     buildSamBatch(
       'batch2',
-      '第二批：周三晚加单备肉（管周四至周五 · 2天正餐）',
-      '周三晚山姆极速达二次补货后半周牛柳、牛尾、肥牛卷等鲜肉，避免肉类冷冻过久流失铁质口感',
+      '第一周·第2批：周三晚加单备肉（管本周四至周五 · 2天正餐）',
+      '周三晚山姆极速达二次补货第一周后半周牛柳、牛尾、肥牛卷等鲜肉',
       ['thu', 'fri']
+    ),
+    buildSamBatch(
+      'batch3',
+      '第二周·第1批：周日下单备肉（管下周一至周三 · 3天正餐）',
+      '开启第二周循环备肉，买齐下周前半周主荤与炖汤肉禽硬货',
+      ['w2_mon', 'w2_tue', 'w2_wed']
+    ),
+    buildSamBatch(
+      'batch4',
+      '第二周·第2批：周三晚加单备肉（管下周四至周五 · 2天正餐）',
+      '补齐第二周后半周山姆冷鲜肉禽硬货',
+      ['w2_thu', 'w2_fri']
     )
   ];
 
-  // 盒马“T-1 每日买鲜菜”反推下单日历（周日晚买周一 ... 周四晚买周五）
+  // 盒马“T-1 每日买鲜菜”反推下单日历（覆盖双周10天）
   const hemaDailyCalendar = hydratedPlan.days.map((day) => {
     const dayMap = new Map();
-    MEAL_TYPES.forEach(({ key, shortLabel }) => {
-      const dish = day.mealsDetailed[key]?.dish;
+    Object.keys(day.mealsDetailed || {}).forEach((key) => {
+      const slot = day.mealsDetailed[key];
+      const dish = slot?.dish;
       if (!dish) return;
+      const shortLabel = slot.shortLabel || '✨ 加菜';
       (dish.ingredients || [])
         .filter(ing => (ing.store || '盒马') === '盒马')
         .forEach(ing => {
@@ -471,7 +539,9 @@ function buildShoppingList(hydratedPlan, checkedItems = {}) {
       dayKey: day.dayKey,
       dayLabel: day.dayLabel,
       orderNightLabel: day.hemaOrderNight || `前一天晚间（买${day.dayLabel}鲜菜）`,
-      dishesSummary: MEAL_TYPES.map(m => day.mealsDetailed[m.key]?.dish?.name).filter(Boolean),
+      dishesSummary: Object.keys(day.mealsDetailed || {})
+        .map(k => day.mealsDetailed[k]?.dish?.name)
+        .filter(Boolean),
       totalCount: items.length,
       checkedCount: items.filter(i => i.checked).length,
       items
@@ -1292,12 +1362,22 @@ const handleGetPlan = (req, res) => {
 app.get('/api/plan', handleGetPlan);
 app.get('/api/weekly-plan', handleGetPlan);
 
-// 4. 一键智能重新排菜（支持原生传入 lockedSlots 保留锁定的单日/单菜，也支持前端传入排好的 days 保证多端完全一致）
+// 4. 一键智能重新排菜 / 一键重置双周计划
 const handleGeneratePlan = (req, res) => {
-  const { weekTitle, resetChecked = false, lockedSlots = {}, lockedSlotsMap, days } = req.body || {};
+  const {
+    weekTitle,
+    resetChecked = false,
+    resetAll = false,
+    lockedSlots = {},
+    lockedSlotsMap,
+    days
+  } = req.body || {};
   const allDishes = getAllDishes(false);
 
-  if (lockedSlotsMap && typeof lockedSlotsMap === 'object') {
+  if (resetAll) {
+    appState.lockedSlots = {};
+    appState.checkedItems = {};
+  } else if (lockedSlotsMap && typeof lockedSlotsMap === 'object') {
     appState.lockedSlots = lockedSlotsMap;
   }
 
@@ -1305,27 +1385,36 @@ const handleGeneratePlan = (req, res) => {
   if (Array.isArray(days) && days.length > 0) {
     newRawPlan = {
       generatedAt: new Date().toISOString(),
-      weekTitle: weekTitle || appState.plan?.weekTitle || '江浙沪孕期 · 周一至周五「一荤一半荤一素一汤」黄金食谱',
+      weekTitle:
+        weekTitle ||
+        appState.plan?.weekTitle ||
+        '江浙沪孕期 · 两周10日循环「一荤一半荤一素一汤」黄金食谱',
       days
     };
   } else {
-    newRawPlan = generateSmartWeeklyPlan(allDishes, { weekTitle, lockedSlots });
+    newRawPlan = generateSmartWeeklyPlan(allDishes, {
+      weekTitle,
+      lockedSlots: resetAll ? {} : lockedSlots
+    });
   }
 
   const hydratedPlan = hydrateWeeklyPlan(newRawPlan, getAllDishes(true));
 
   appState.plan = hydratedPlan;
-  if (resetChecked) {
+  if (resetChecked || resetAll) {
     appState.checkedItems = {};
   }
   saveState(appState);
 
   const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
   res.json({
-    message: '已为您智能重排周一至周五「一荤·一半荤·一素·一汤」黄金食谱',
+    message: resetAll
+      ? '已为您一键重置并开启全新两周循环食谱计划'
+      : '已为您智能重排两周「一荤·一半荤·一素·一汤」黄金食谱',
     updatedAt: appState.updatedAt,
     plan: hydratedPlan,
     lockedSlots: appState.lockedSlots || {},
+    checkedItems: appState.checkedItems || {},
     shoppingList
   });
 };
@@ -1346,10 +1435,9 @@ app.post('/api/plan/locks', (req, res) => {
   });
 });
 
-// 5. 单菜“换一换”（严格同类别自动替换：荤换荤、半荤换半荤、素换素、汤换汤）
+// 5. 单菜“换一换”、单侧左滑删除菜品 (deleteSlot: true)、或当日「+ 增加新菜品」 (extra_*)
 const handleSwapDish = (req, res) => {
-  const { dayIndex, dayKey, mealKey, targetDishId, targetDish } = req.body || {};
-  // 若传入了客户端新创建的自定义菜品对象但服务端尚未收录，自动收录到 customDishes
+  const { dayIndex, dayKey, mealKey, targetDishId, targetDish, deleteSlot } = req.body || {};
   if (targetDish && targetDish.id && targetDish.name) {
     const exists = getAllDishes(true).some(d => d.id === targetDish.id);
     if (!exists) {
@@ -1368,14 +1456,41 @@ const handleSwapDish = (req, res) => {
   }
 
   if (resolvedDayIndex < 0 || resolvedDayIndex >= DAYS_OF_WEEK.length) {
-    return res.status(400).json({ error: '无效的日期索引 (需为周一至周五 mon~fri 或 0~4)' });
+    return res.status(400).json({ error: '无效的日期索引' });
   }
-  if (!['meat', 'semi', 'veg', 'soup'].includes(mealKey)) {
-    return res.status(400).json({ error: '无效的菜品槽位类型 (mealKey 需为 meat/semi/veg/soup)' });
+  const isValidSlot =
+    ['meat', 'semi', 'veg', 'soup'].includes(mealKey) ||
+    String(mealKey || '').startsWith('extra_');
+  if (!isValidSlot) {
+    return res.status(400).json({ error: '无效的菜品槽位类型' });
   }
 
   const targetDay = appState.plan.days[resolvedDayIndex];
+  if (!targetDay.meals) targetDay.meals = {};
   const currentDishId = targetDay.meals[mealKey];
+
+  // 处理左滑删除该槽位菜品
+  if (deleteSlot) {
+    if (String(mealKey).startsWith('extra_')) {
+      delete targetDay.meals[mealKey];
+    } else {
+      targetDay.meals[mealKey] = '__deleted__';
+    }
+    const lockKey = `${targetDay.dayKey}:${mealKey}`;
+    if (appState.lockedSlots && appState.lockedSlots[lockKey]) {
+      delete appState.lockedSlots[lockKey];
+    }
+    appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
+    saveState(appState);
+    const shoppingList = buildShoppingList(appState.plan, appState.checkedItems);
+    return res.json({
+      message: `已从${targetDay.dayLabel}删除该道菜品`,
+      updatedAt: appState.updatedAt,
+      lockedSlots: appState.lockedSlots || {},
+      plan: appState.plan,
+      shoppingList
+    });
+  }
 
   let chosenDish = null;
 
@@ -1385,12 +1500,14 @@ const handleSwapDish = (req, res) => {
       return res.status(404).json({ error: `未找到指定的菜品 ID: ${targetDishId}` });
     }
   } else {
-    // 智能同类别换一换：在当前槽位类别 (meat/semi/veg/soup) 内挑选，不等于当前菜，且优先本周出现次数最少的菜
+    const slotBaseType = ['meat', 'semi', 'veg', 'soup'].includes(mealKey) ? mealKey : 'meat';
     const dayCurrentIds = new Set(Object.values(targetDay.meals));
     const weekUsageCount = new Map();
     appState.plan.days.forEach(d => {
-      Object.values(d.meals).forEach(id => {
-        weekUsageCount.set(id, (weekUsageCount.get(id) || 0) + 1);
+      Object.values(d.meals || {}).forEach(id => {
+        if (id && id !== '__deleted__') {
+          weekUsageCount.set(id, (weekUsageCount.get(id) || 0) + 1);
+        }
       });
     });
 
@@ -1398,14 +1515,14 @@ const handleSwapDish = (req, res) => {
       Array.from(weekUsageCount.keys()).includes('dish-04') && currentDishId !== 'dish-04';
 
     let candidates = allDishes.filter(d =>
-      resolveDishSlotType(d) === mealKey &&
+      resolveDishSlotType(d) === slotBaseType &&
       d.id !== currentDishId &&
       !dayCurrentIds.has(d.id) &&
       !(d.id === 'dish-04' && liverAlreadyInWeek)
     );
 
     if (candidates.length === 0) {
-      candidates = allDishes.filter(d => resolveDishSlotType(d) === mealKey && d.id !== currentDishId);
+      candidates = allDishes.filter(d => resolveDishSlotType(d) === slotBaseType && d.id !== currentDishId);
     }
 
     const minCount = Math.min(...candidates.map(c => weekUsageCount.get(c.id) || 0));
@@ -1424,7 +1541,7 @@ const handleSwapDish = (req, res) => {
   const slotInfo = MEAL_TYPES.find(m => m.key === mealKey);
 
   res.json({
-    message: `已将${targetDay.dayLabel}【${slotInfo?.shortLabel || mealKey}】更换为「${chosenDish.name}」`,
+    message: `已将${targetDay.dayLabel}【${slotInfo?.shortLabel || '加菜'}】更新为「${chosenDish.name}」`,
     updatedAt: appState.updatedAt,
     swapped: {
       dayIndex: resolvedDayIndex,

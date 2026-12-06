@@ -96,9 +96,10 @@ export default function DishPickerModal({
   // 过滤菜品列表
   const filteredDishes = useMemo(() => {
     let list = allDishes;
-    if (activeTab === 'current') {
+    const isExtra = String(mealKey || '').startsWith('extra_');
+    if (activeTab === 'current' && !isExtra) {
       list = list.filter((d) => d.slotType === mealKey || (d.mealType || []).includes(mealKey));
-    } else if (activeTab !== 'all') {
+    } else if (activeTab !== 'all' && activeTab !== 'current') {
       list = list.filter((d) => d.category === activeTab);
     }
 
@@ -204,10 +205,16 @@ export default function DishPickerModal({
         <div className="bg-gradient-to-r from-rosewarm-50 via-amber-50/50 to-rosewarm-50 px-5 py-4 border-b border-rosewarm-100 flex items-center justify-between">
           <div>
             <span className="inline-block text-xs font-bold text-rosewarm-600 bg-white px-2.5 py-0.5 rounded-full border border-rosewarm-200 mb-1">
-              {slotContext.dayLabel} · {SLOT_NAME_MAP[mealKey] || mealKey}
+              {slotContext.dayLabel} ·{' '}
+              {SLOT_NAME_MAP[mealKey] ||
+                (String(mealKey || '').startsWith('extra_')
+                  ? '✨ 新增当日加菜 / 特色菜'
+                  : mealKey)}
             </span>
             <h3 className="text-base sm:text-lg font-extrabold text-stone-800">
-              从 28 道精选菜库自选搭配，或自己输入新特色菜
+              {slotContext.isAddingNewSlot
+                ? `为【${slotContext.dayLabel}】增加新菜品（点选菜库或直接输入新菜名）`
+                : '从 28 道精选菜库自选搭配，或自己输入新特色菜'}
             </h3>
           </div>
           <button
