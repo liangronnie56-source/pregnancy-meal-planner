@@ -77,6 +77,7 @@ export default function DishSlotCard({
   onDeleteDishSlot,
   onOpenPicker,
   onOpenDetail,
+  onEditDish,
   onQuickBlacklist
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -273,6 +274,21 @@ export default function DishSlotCard({
               <span>换</span>
             </button>
 
+            {/* 重新编辑菜品按钮（支持随时修改已添加的菜品或任意菜品） */}
+            {onEditDish && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditDish(dish);
+                }}
+                title="重新编辑此菜品（修改菜名、山姆/盒马食材克重或大厨做法）"
+                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#F3E8FF] hover:bg-[#7C3AED] text-[#7C3AED] hover:text-white transition-all cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+            )}
+
             {/* 展开侧滑删除抽屉快捷开关（兼顾手机左滑与电脑点击滑出删除） */}
             <button
               type="button"
@@ -384,8 +400,8 @@ export default function DishSlotCard({
               </span>
             </div>
 
-            {/* 展开态操作栏：自选/输入 | 拉黑/拒食材 | 删除此菜 | 做法 */}
-            <div className="grid grid-cols-4 gap-1 pt-0.5">
+            {/* 展开态操作栏：替换 | 编辑菜谱 | 拉黑 | 删除 | 做法 */}
+            <div className="grid grid-cols-5 gap-1 pt-0.5">
               <button
                 type="button"
                 disabled={isLocked}
@@ -399,21 +415,30 @@ export default function DishSlotCard({
                     currentDishId: dish.id
                   })
                 }
-                className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl text-[10.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   isLocked
                     ? 'bg-[#F5F5F7] text-[#C7C7CC] cursor-not-allowed'
                     : 'bg-[#EEF5FF] hover:bg-[#2B7CD3] text-[#1D63B8] hover:text-white'
                 }`}
               >
+                <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                <span>换菜</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onEditDish && onEditDish(dish)}
+                className="inline-flex items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold whitespace-nowrap bg-[#F3E8FF] hover:bg-[#7C3AED] text-[#7C3AED] hover:text-white transition-colors cursor-pointer"
+              >
                 <Edit3 className="w-2.5 h-2.5 shrink-0" />
-                <span>替换</span>
+                <span>编辑</span>
               </button>
 
               <button
                 type="button"
                 disabled={isLocked}
                 onClick={() => onQuickBlacklist && onQuickBlacklist(dish)}
-                className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl text-[10.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   isLocked
                     ? 'bg-[#F5F5F7] text-[#C7C7CC] cursor-not-allowed'
                     : 'bg-[#FFF0EE] hover:bg-[#D94840] text-[#C84332] hover:text-white'
@@ -426,7 +451,7 @@ export default function DishSlotCard({
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="inline-flex items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl text-[10.5px] font-bold whitespace-nowrap bg-[#FFE4E6] hover:bg-[#E11D48] text-[#E11D48] hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold whitespace-nowrap bg-[#FFE4E6] hover:bg-[#E11D48] text-[#E11D48] hover:text-white transition-colors cursor-pointer"
               >
                 <Trash2 className="w-2.5 h-2.5 shrink-0" />
                 <span>删除</span>
@@ -437,7 +462,7 @@ export default function DishSlotCard({
                 onClick={() =>
                   onOpenDetail && onOpenDetail(dish, `${dayLabel} · ${displayFullTitle}`)
                 }
-                className="inline-flex items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl text-[10.5px] font-bold whitespace-nowrap bg-[#FFF8E7] hover:bg-[#F59E0B] text-[#B76E14] hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold whitespace-nowrap bg-[#FFF8E7] hover:bg-[#F59E0B] text-[#B76E14] hover:text-white transition-colors cursor-pointer"
               >
                 <ChefHat className="w-2.5 h-2.5 shrink-0" />
                 <span>做法</span>

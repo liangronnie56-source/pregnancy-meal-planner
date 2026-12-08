@@ -332,24 +332,68 @@ export default function App() {
     return filtered.length >= 4 ? filtered : allDishesWithEdits;
   }, [allDishesWithEdits, blacklistMap, ingredientBlacklistMap]);
 
-  // 4. 周一至周五「一荤·一半荤·一素·一汤」食谱计划状态
+  // 锁定的餐次槽位 Map: { "mon:meat": "dish-01", "wed:soup": "dish-25" }（记录具体 dishId 实现双重防丢）
+  const [lockedSlots, setLockedSlots] = useState(() => {
+    try {
+      const saved = localStorage.getItem(LOCK_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const lockedSlotsRef = useRef(lockedSlots);
+  useEffect(() => {
+    lockedSlotsRef.current = lockedSlots;
+    try {
+      localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(lockedSlots));
+    } catch {
+      // ignore
+    }
+  }, [lockedSlots]);
+
+  // 4. 两周10日「一荤·一半荤·一素·一汤」食谱计划状态
   const [plan, setPlan] = useState(() => {
     try {
-      const savedConfig = localStorage.getItem(PLAN_CONFIG_STORAGE_KEY);
+      const savedConfig =
+        localStorage.getItem(PLAN_CONFIG_STORAGE_KEY) ||
+        localStorage.getItem('pregnancy_meal_planner_day_config_v2');
       if (savedConfig) {
-        return buildHydratedPlanFromConfig(JSON.parse(savedConfig), activeAvailableDishes);
+        return buildHydratedPlanFromConfig(
+          JSON.parse(savedConfig),
+          activeAvailableDishes,
+          lockedSlots
+        );
       }
     } catch {
       // ignore
     }
-    return buildHydratedPlanFromConfig(DEFAULT_WEEKDAY_CONFIG, activeAvailableDishes);
+    return buildHydratedPlanFromConfig(
+      DEFAULT_WEEKDAY_CONFIG,
+      activeAvailableDishes,
+      lockedSlots
+    );
   });
 
-  // 当某道菜被编辑后，自动刷新当前周食谱里的菜品详情与食材克重
+  const planRef = useRef(plan);
+  useEffect(() => {
+    planRef.current = plan;
+  }, [plan]);
+
+  const allDishesWithEditsRef = useRef(allDishesWithEdits);
+  useEffect(() => {
+    allDishesWithEditsRef.current = allDishesWithEdits;
+  }, [allDishesWithEdits]);
+
+  // 当某道菜被新增或重新编辑后，自动刷新当前双周食谱里的菜品详情与食材克重
   useEffect(() => {
     setPlan((prev) => {
       if (!prev?.days) return prev;
-      return buildHydratedPlanFromConfig(prev.days, allDishesWithEdits);
+      return buildHydratedPlanFromConfig(
+        prev.days,
+        allDishesWithEdits,
+        lockedSlotsRef.current
+      );
     });
   }, [allDishesWithEdits]);
 
@@ -376,33 +420,15 @@ export default function App() {
   const [swappingSlotKey, setSwappingSlotKey] = useState(null);
   const [toast, setToast] = useState(null);
   const [activeDayFilter, setActiveDayFilter] = useState('all');
-  const [expandAllCards, setExpandAllCards] = useState(false); // 默认极简清爽视图，点击可一键展开全部详情
-  const [expandedDayTips, setExpandedDayTips] = useState({}); // 每日底部“一次做饭管两顿”折叠状态
+  const [expandAllCards, setExpandAllCards] = useState(false);
+  const [expandedDayTips, setExpandedDayTips] = useState({});
   const [detailModal, setDetailModal] = useState(null);
   const [pickerContext, setPickerContext] = useState(null);
-  const [blacklistModalState, setBlacklistModalState] = useState(null); // { dish, initialReason }
-
-  // 锁定的餐次槽位 Map: { "mon:meat": true, "wed:soup": true }
-  const [lockedSlots, setLockedSlots] = useState(() => {
-    try {
-      const saved = localStorage.getItem(LOCK_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const lockedSlotsRef = useRef(lockedSlots);
-  useEffect(() => {
-    lockedSlotsRef.current = lockedSlots;
-    try {
-      localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(lockedSlots));
-    } catch {
-      // ignore
-    }
-  }, [lockedSlots]);
+  const [blacklistModalState, setBlacklistModalState] = useState(null);
+  const [globalEditingDish, setGlobalEditingDish] = useState(null);
 
   const persistLocalPlan = useCallback((nextPlan) => {
+    planRef.current = nextPlan;
     setPlan(nextPlan);
     try {
       const compactDays = (nextPlan.days || []).map((d, idx) => ({
@@ -456,7 +482,7 @@ export default function App() {
     checkedItemsMap
   ]);
 
-  // 统一包装所有写入操作，防止后台轮询在写入飞行途中覆盖本地状态（解决锁菜切换界面失效问题）
+  // 统一包装所有写入操作，防止后台轮询在写入飞行途中覆盖本地状态
   const runCloudMutation = useCallback(async (asyncMutationFn) => {
     pendingMutationsCountRef.current += 1;
     lastLocalMutationTimeRef.current = Date.now();
@@ -474,7 +500,7 @@ export default function App() {
     }
   }, []);
 
-  // 与云端后端接口静默同步食谱、菜谱库、锁菜、菜品/食材黑名单、冰箱库存和采购勾选状态（无闪烁静默更新）
+  // 与云端后端接口静默同步（含冷启动自动恢复保护 + customDishes/editedDishesMap/lockedSlots 双向并集防丢）
   const pullCloudState = useCallback(
     async (force = false) => {
       if (
@@ -489,54 +515,67 @@ export default function App() {
         let stateRes = await fetchCloudState().catch(() => null);
         if (!stateRes) return;
 
-        // 首次连接服务器时：检查本地浏览器是否存有尚未同步到云端的新增私房菜、黑名单或锁菜，若有则双向合并上传至云端
-        if (!hasInitialMergedRef.current) {
-          hasInitialMergedRef.current = true;
-          const snap = latestClientStateRef.current || {};
-          const serverCustomIds = new Set((stateRes.customDishes || []).map((d) => d.id));
-          const unsyncedLocalCustom = (snap.customDishes || []).filter(
-            (d) => d && d.id && !serverCustomIds.has(d.id)
-          );
-          const serverBlacklistKeys = new Set(Object.keys(stateRes.blacklistMap || {}));
-          const hasUnsyncedBlacklist = Object.keys(snap.blacklistMap || {}).some(
-            (k) => !serverBlacklistKeys.has(k)
-          );
-          const serverIngBlacklistKeys = new Set(
-            Object.keys(stateRes.ingredientBlacklist || {})
-          );
-          const hasUnsyncedIngBlacklist = Object.keys(
-            snap.ingredientBlacklistMap || {}
-          ).some((k) => !serverIngBlacklistKeys.has(k));
-          const hasUnsyncedLocks =
-            Object.keys(lockedSlotsRef.current || {}).length > 0 &&
-            Object.keys(stateRes.lockedSlots || {}).length === 0;
+        const snap = latestClientStateRef.current || {};
+        const localLocks = lockedSlotsRef.current || {};
+        const currentPlanDays = (planRef.current?.days || []).map((d, idx) => ({
+          dayIndex: idx,
+          dayKey: d.dayKey,
+          dayLabel: d.dayLabel,
+          meals: d.meals
+        }));
 
-          if (
-            unsyncedLocalCustom.length > 0 ||
-            hasUnsyncedBlacklist ||
-            hasUnsyncedIngBlacklist ||
-            hasUnsyncedLocks
-          ) {
-            const mergedRes = await syncClientStateToServer({
-              customDishes: snap.customDishes || [],
-              editedDishesMap: snap.editedDishesMap || {},
-              blacklistMap: snap.blacklistMap || {},
-              ingredientBlacklist: snap.ingredientBlacklistMap || {},
-              fridgeInventory: snap.fridgeInventory || [],
-              lockedSlots: lockedSlotsRef.current || {},
-              checkedItems: snap.checkedItemsMap || {}
-            }).catch(() => null);
-            if (mergedRes) {
-              stateRes = mergedRes;
-            }
+        // 检测本地是否有服务端尚未收录的新增菜品、编辑覆写、黑名单、锁菜，或服务端是否刚休眠重启处于未初始化状态
+        const serverCustomIds = new Set((stateRes.customDishes || []).map((d) => d.id));
+        const unsyncedLocalCustom = (snap.customDishes || []).filter(
+          (d) => d && d.id && !serverCustomIds.has(d.id)
+        );
+        const serverLocks = stateRes.lockedSlots || {};
+        const unsyncedLocalLocks = Object.keys(localLocks).filter(
+          (k) => localLocks[k] && !serverLocks[k]
+        );
+        const serverIsFreshBlank = Boolean(stateRes.isDefaultUninitialized);
+        const clientHasAnyLocalData =
+          (snap.customDishes || []).length > 0 ||
+          Object.keys(snap.editedDishesMap || {}).length > 0 ||
+          Object.keys(snap.blacklistMap || {}).length > 0 ||
+          Object.keys(snap.ingredientBlacklistMap || {}).length > 0 ||
+          Object.keys(localLocks).length > 0 ||
+          Boolean(localStorage.getItem(PLAN_CONFIG_STORAGE_KEY));
+
+        if (
+          (serverIsFreshBlank && clientHasAnyLocalData) ||
+          unsyncedLocalCustom.length > 0 ||
+          (!hasInitialMergedRef.current && unsyncedLocalLocks.length > 0)
+        ) {
+          hasInitialMergedRef.current = true;
+          const mergedRes = await syncClientStateToServer({
+            customDishes: snap.customDishes || [],
+            editedDishesMap: snap.editedDishesMap || {},
+            blacklistMap: snap.blacklistMap || {},
+            ingredientBlacklist: snap.ingredientBlacklistMap || {},
+            fridgeInventory: snap.fridgeInventory || [],
+            lockedSlots: localLocks,
+            checkedItems: snap.checkedItemsMap || {},
+            planDays: currentPlanDays,
+            forceRestorePlan: serverIsFreshBlank
+          }).catch(() => null);
+          if (mergedRes) {
+            stateRes = mergedRes;
           }
+        } else {
+          hasInitialMergedRef.current = true;
         }
 
         if (!force && pendingMutationsCountRef.current > 0) {
           return;
         }
 
-        // 单调时间戳校验：只有服务端状态比本地已同步时间戳更新时才应用，无变更时完全不触发重渲染
+        // 若服务端仍处于 1970 冷启动默认态且本地已有排菜缓存，则不覆盖本地
+        if (stateRes.isDefaultUninitialized && clientHasAnyLocalData) {
+          return;
+        }
+
+        // 单调时间戳校验：只有服务端状态比本地已同步时间戳更新时才应用
         if (!force && stateRes.updatedAt && lastCloudUpdatedAtRef.current) {
           const remoteTs = new Date(stateRes.updatedAt).getTime();
           const localTs = new Date(lastCloudUpdatedAtRef.current).getTime();
@@ -549,11 +588,24 @@ export default function App() {
           lastCloudUpdatedAtRef.current = stateRes.updatedAt;
         }
 
-        const nextCustom = Array.isArray(stateRes.customDishes) ? stateRes.customDishes : [];
-        const nextEdits =
-          stateRes.editedDishesMap && typeof stateRes.editedDishesMap === 'object'
+        // 自定义私房菜与编辑覆写采用「本地 ∪ 云端」并集保留，绝不因重复登录而丢失任何已添加菜品
+        const mergedCustomMap = new Map();
+        (snap.customDishes || []).forEach((d) => {
+          if (d && d.id) mergedCustomMap.set(d.id, d);
+        });
+        (stateRes.customDishes || []).forEach((d) => {
+          if (d && d.id) {
+            mergedCustomMap.set(d.id, { ...(mergedCustomMap.get(d.id) || {}), ...d });
+          }
+        });
+        const nextCustom = Array.from(mergedCustomMap.values());
+
+        const nextEdits = {
+          ...(snap.editedDishesMap || {}),
+          ...(stateRes.editedDishesMap && typeof stateRes.editedDishesMap === 'object'
             ? stateRes.editedDishesMap
-            : {};
+            : {})
+        };
         const nextBlacklist =
           stateRes.blacklistMap && typeof stateRes.blacklistMap === 'object'
             ? stateRes.blacklistMap
@@ -588,11 +640,15 @@ export default function App() {
         setLockedSlots(nextLocks);
         setCheckedItemsMap(nextChecked);
 
-        if (stateRes.plan?.days && stateRes.plan.days[0]?.meals?.meat) {
+        if (stateRes.plan?.days && stateRes.plan.days.length > 0) {
           const mergedDishes = [...SEED_DISHES_28, ...nextCustom].map((d) =>
             nextEdits[d.id] ? { ...d, ...nextEdits[d.id], id: d.id } : d
           );
-          const synced = buildHydratedPlanFromConfig(stateRes.plan.days, mergedDishes);
+          const synced = buildHydratedPlanFromConfig(
+            stateRes.plan.days,
+            mergedDishes,
+            nextLocks
+          );
           persistLocalPlan(synced);
         }
 
@@ -679,14 +735,17 @@ export default function App() {
     [lockedSlots, weekdayDays, getActiveSlotsForDay]
   );
 
-  // 锁定/解锁单道菜（彻底移出 setState 内部副作用，立即持久化并加并发保护锁同步云端）
+  // 锁定/解锁单道菜（直接记录该槽位当前菜品 ID，实现锁菜与具体菜品双重绑定）
   const handleToggleLock = async (dayKey, mealKey) => {
     const slotId = `${dayKey}:${mealKey}`;
     const prev = lockedSlotsRef.current || {};
     const nextState = !prev[slotId];
     const updated = { ...prev };
     if (nextState) {
-      updated[slotId] = true;
+      const dayObj = (planRef.current?.days || []).find((d) => d.dayKey === dayKey);
+      const currentDishId =
+        dayObj?.meals?.[mealKey] || dayObj?.mealsDetailed?.[mealKey]?.dishId;
+      updated[slotId] = currentDishId && currentDishId !== '__deleted__' ? currentDishId : true;
     } else {
       delete updated[slotId];
     }
@@ -699,10 +758,16 @@ export default function App() {
       // ignore
     }
 
-    await runCloudMutation(() => syncLockedSlots(updated));
+    const compactDays = (planRef.current?.days || []).map((d, idx) => ({
+      dayIndex: idx,
+      dayKey: d.dayKey,
+      dayLabel: d.dayLabel,
+      meals: d.meals
+    }));
+    await runCloudMutation(() => syncLockedSlots(updated, compactDays));
   };
 
-  // 锁定/解锁整日菜品
+  // 锁定/解锁整日菜品（记录每个槽位的具体菜品 ID）
   const handleToggleDayLock = async (dayKey, dayLabel) => {
     const prev = lockedSlotsRef.current || {};
     const dayObj = weekdayDays.find((d) => d.dayKey === dayKey);
@@ -716,7 +781,10 @@ export default function App() {
       if (currentlyAllLocked) {
         delete updated[key];
       } else {
-        updated[key] = true;
+        const currentDishId =
+          dayObj?.meals?.[slotKey] || dayObj?.mealsDetailed?.[slotKey]?.dishId;
+        updated[key] =
+          currentDishId && currentDishId !== '__deleted__' ? currentDishId : true;
       }
     });
 
@@ -732,7 +800,13 @@ export default function App() {
       currentlyAllLocked ? `已解锁${dayLabel}整日菜单` : `已锁定${dayLabel}整日菜单`
     );
 
-    await runCloudMutation(() => syncLockedSlots(updated));
+    const compactDays = (planRef.current?.days || []).map((d, idx) => ({
+      dayIndex: idx,
+      dayKey: d.dayKey,
+      dayLabel: d.dayLabel,
+      meals: d.meals
+    }));
+    await runCloudMutation(() => syncLockedSlots(updated, compactDays));
   };
 
   const handleClearAllLocks = async () => {
@@ -830,10 +904,11 @@ export default function App() {
     showToast('已重置全部采购勾选状态');
   };
 
-  // 本地 + 后端双同步：指定替换或随机同类别换一换（自动排除菜品黑名单与忌口食材黑名单）
+  // 本地 + 后端双同步：指定替换或随机同类别换一换（始终读取最新 planRef，避免异步闭包丢失刚加的新菜）
   const applyLocalSwap = useCallback(
     ({ dayIndex, dayKey, mealKey, targetDishId, dishesPool = activeAvailableDishes }) => {
-      const currentDays = plan.days.map((d) => ({
+      const baseDays = planRef.current?.days || plan.days || [];
+      const currentDays = baseDays.map((d) => ({
         dayIndex: d.dayIndex,
         dayKey: d.dayKey,
         dayLabel: d.dayLabel,
@@ -847,16 +922,18 @@ export default function App() {
       if (idx < 0) return null;
 
       const currentId = currentDays[idx].meals[mealKey];
+      const latestAllDishes = allDishesWithEditsRef.current || allDishesWithEdits;
       let chosenDish = null;
 
       if (targetDishId) {
         chosenDish =
           dishesPool.find((d) => d.id === targetDishId) ||
-          allDishesWithEdits.find((d) => d.id === targetDishId);
+          latestAllDishes.find((d) => d.id === targetDishId);
       } else {
+        const slotBaseType = SLOT_KEYS.includes(mealKey) ? mealKey : 'meat';
         const sameSlotPool = dishesPool.filter(
           (d) =>
-            d.slotType === mealKey &&
+            d.slotType === slotBaseType &&
             d.id !== currentId &&
             !blacklistMap[d.id] &&
             getDishMatchedBlacklistedIngredients(d, ingredientBlacklistMap).length === 0
@@ -867,10 +944,11 @@ export default function App() {
 
       if (!chosenDish) return null;
       currentDays[idx].meals[mealKey] = chosenDish.id;
-      const nextPlan = buildHydratedPlanFromConfig(currentDays, [
-        ...allDishesWithEdits,
-        chosenDish
-      ]);
+      const nextPlan = buildHydratedPlanFromConfig(
+        currentDays,
+        [...latestAllDishes, chosenDish],
+        lockedSlotsRef.current
+      );
       persistLocalPlan(nextPlan);
       return chosenDish;
     },
@@ -1111,28 +1189,58 @@ export default function App() {
     await runCloudMutation(() => syncFridgeInventory(nextList));
   };
 
-  // 在大厨美食库中在线编辑保存菜品
+  // 重新编辑保存任意菜品（同时更新 editedDishesMap 与 customDishes，保证已添加的新菜修改后永久生效）
   const handleUpdateDishInLibrary = async (dishId, updates) => {
-    setEditedDishesMap((prev) => ({
-      ...prev,
-      [dishId]: {
-        ...(prev[dishId] || {}),
-        ...updates,
-        id: dishId
+    setEditedDishesMap((prev) => {
+      const next = {
+        ...prev,
+        [dishId]: {
+          ...(prev[dishId] || {}),
+          ...updates,
+          id: dishId
+        }
+      };
+      try {
+        localStorage.setItem(EDITED_DISHES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
       }
-    }));
+      return next;
+    });
+
+    if (String(dishId).startsWith('dish-custom-')) {
+      setCustomDishes((prev) => {
+        const idx = prev.findIndex((d) => d.id === dishId);
+        let nextCustom;
+        if (idx >= 0) {
+          nextCustom = prev.map((d, i) => (i === idx ? { ...d, ...updates, id: dishId } : d));
+        } else {
+          nextCustom = [...prev, { ...updates, id: dishId }];
+        }
+        try {
+          localStorage.setItem(CUSTOM_DISHES_STORAGE_KEY, JSON.stringify(nextCustom));
+        } catch {
+          // ignore
+        }
+        return nextCustom;
+      });
+    }
+
     await runCloudMutation(() => updateDish(dishId, updates));
-    showToast(`已保存对「${updates.name}」的修改，食谱与采购单已同步至云端`);
+    showToast(`已保存对「${updates.name}」的重新编辑，食谱与采购单已同步更新`);
   };
 
   // 在大厨美食库中直接新增私房菜（固定生成统一 ID 保证前后端与多手机端完全一致）
   const handleCreateDishInLibrary = async (dishPayload) => {
     const fixedId = dishPayload.id || `dish-custom-${Date.now()}`;
+    const validSlotType = SLOT_KEYS.includes(dishPayload.slotType)
+      ? dishPayload.slotType
+      : 'meat';
     const newDish = {
       id: fixedId,
       name: dishPayload.name,
-      slotType: dishPayload.slotType || 'meat',
-      mealType: [dishPayload.slotType || 'meat', 'lunch', 'dinner'],
+      slotType: validSlotType,
+      mealType: [validSlotType, 'lunch', 'dinner'],
       category: dishPayload.category || '补铁核心主荤',
       groupBadge: `✨ ${dishPayload.category || '私房定制'}`,
       nutritionBadges: dishPayload.nutritionBadges || ['🩸 高能补铁', '🦴 高钙好吸收'],
@@ -1148,10 +1256,12 @@ export default function App() {
       nannyNote: dishPayload.nannyNote || '孕妇食用请确保食材新鲜、彻底熟透、控糖少盐。'
     };
 
+    const currentCustomList = latestClientStateRef.current?.customDishes || customDishes || [];
     const updatedCustom = [
-      ...customDishes.filter((d) => d.id !== fixedId),
+      ...currentCustomList.filter((d) => d.id !== fixedId),
       newDish
     ];
+    allDishesWithEditsRef.current = [...allDishesWithEditsRef.current, newDish];
     setCustomDishes(updatedCustom);
     try {
       localStorage.setItem(CUSTOM_DISHES_STORAGE_KEY, JSON.stringify(updatedCustom));
@@ -1160,7 +1270,7 @@ export default function App() {
     }
 
     const serverCreated = await runCloudMutation(() =>
-      createCustomDish({ ...dishPayload, id: fixedId })
+      createCustomDish({ ...dishPayload, slotType: validSlotType, id: fixedId })
     );
     const finalDish = serverCreated?.dish || newDish;
 
@@ -1182,12 +1292,16 @@ export default function App() {
       return;
     }
 
+    const validSlotType = SLOT_KEYS.includes(mealKey)
+      ? mealKey
+      : dishPayload.slotType || 'meat';
+
     const finalDish = await handleCreateDishInLibrary({
       ...dishPayload,
-      slotType: mealKey
+      slotType: validSlotType
     });
 
-    const updatedAll = [...allDishesWithEdits, finalDish];
+    const updatedAll = [...(allDishesWithEditsRef.current || allDishesWithEdits), finalDish];
     applyLocalSwap({
       dayIndex,
       dayKey,
@@ -1535,6 +1649,7 @@ export default function App() {
                 onOpenDetail={(dish, slotTitle) =>
                   setDetailModal({ dish, slotTitle })
                 }
+                onEditDish={(dishObj) => setGlobalEditingDish(dishObj)}
                 onQuickBlacklist={(dishObj) =>
                   setBlacklistModalState({
                     dish: dishObj,
@@ -1729,6 +1844,12 @@ export default function App() {
                 onClick={async () => {
                   setSyncingCloud(true);
                   try {
+                    const compactDays = (planRef.current?.days || []).map((d, idx) => ({
+                      dayIndex: idx,
+                      dayKey: d.dayKey,
+                      dayLabel: d.dayLabel,
+                      meals: d.meals
+                    }));
                     const merged = await syncClientStateToServer({
                       customDishes: customDishes || [],
                       editedDishesMap: editedDishesMap || {},
@@ -1736,12 +1857,14 @@ export default function App() {
                       ingredientBlacklist: ingredientBlacklistMap || {},
                       fridgeInventory: fridgeInventory || [],
                       lockedSlots: lockedSlotsRef.current || {},
-                      checkedItems: checkedItemsMap || {}
+                      checkedItems: checkedItemsMap || {},
+                      planDays: compactDays,
+                      forceRestorePlan: true
                     }).catch(() => null);
                     if (merged) {
                       hasInitialMergedRef.current = true;
                       await pullCloudState(true);
-                      showToast('已与全家云端完成双向同步（新增菜品/黑名单/锁菜已共享）');
+                      showToast('已与全家云端完成双向同步（新增菜品/锁菜/黑名单已共享）');
                     } else {
                       await pullCloudState(true);
                       showToast('已刷新最新同步状态');
@@ -1829,6 +1952,8 @@ export default function App() {
             onAddIngredientBlacklist={handleAddIngredientBlacklist}
             onRestoreIngredientBlacklist={handleRestoreIngredientBlacklist}
             onOpenDetail={(dish, slotTitle) => setDetailModal({ dish, slotTitle })}
+            externalEditingDish={globalEditingDish}
+            onCloseExternalEditingDish={() => setGlobalEditingDish(null)}
           />
         ) : (
           <>
@@ -1973,25 +2098,45 @@ export default function App() {
         )}
       </main>
 
-      {/* 从可用菜库自选搭配 / 自己输入新菜品 弹窗（自动过滤掉菜品黑名单与食材黑名单） */}
+      {/* 从可用菜库自选搭配 / 自己输入新菜品 弹窗（支持直接点击「编辑」重新修改已添加的菜） */}
       <DishPickerModal
         isOpen={Boolean(pickerContext)}
         slotContext={pickerContext}
         allDishes={activeAvailableDishes}
         onClose={() => setPickerContext(null)}
         onSelectDish={handleSwapDish}
+        onEditDish={(dishObj) => setGlobalEditingDish(dishObj)}
         onCreateCustomDish={handleCreateAndAssignCustomDish}
       />
 
-      {/* 菜品详情与保姆叮嘱弹窗（含大厨视频外链与一键拉黑/拒吃食材） */}
+      {/* 菜品详情与保姆叮嘱弹窗（支持点击右上角「重新编辑」修改菜谱） */}
       <DishDetailModal
         dish={detailModal?.dish}
         slotTitle={detailModal?.slotTitle}
         onClose={() => setDetailModal(null)}
+        onEditDish={(dishObj) => setGlobalEditingDish(dishObj)}
         onBlacklistDish={(dishObj, initialReason) =>
           setBlacklistModalState({ dish: dishObj, initialReason })
         }
       />
+
+      {/* 在非大厨美食库页面点击「编辑」时，全局挂载菜谱重新编辑弹窗 */}
+      {activeMainTab !== 'library' && globalEditingDish && (
+        <DishLibraryManager
+          modalOnly
+          allDishes={allDishesWithEdits}
+          blacklistMap={blacklistMap}
+          ingredientBlacklistMap={ingredientBlacklistMap}
+          onUpdateDish={handleUpdateDishInLibrary}
+          onCreateDish={handleCreateDishInLibrary}
+          onBlacklistDish={handleBlacklistDish}
+          onRestoreDish={handleRestoreDishFromBlacklist}
+          onAddIngredientBlacklist={handleAddIngredientBlacklist}
+          onRestoreIngredientBlacklist={handleRestoreIngredientBlacklist}
+          externalEditingDish={globalEditingDish}
+          onCloseExternalEditingDish={() => setGlobalEditingDish(null)}
+        />
+      )}
 
       {/* 全局拉黑菜品 + 可选同时拒绝食材弹窗 */}
       <BlacklistConfirmModal

@@ -10,15 +10,22 @@ import {
   UtensilsCrossed,
   ExternalLink,
   BookOpen,
+  Edit3,
   Ban
 } from 'lucide-react';
 import { getChefLinks } from './DishLibraryManager';
 
 /**
  * 菜品详情弹窗：
- * 展示 2 人（孕妇+妈妈）中晚两顿精准食材用量、山姆/盒马归属、一次做饭管两顿统筹指南、分步做法、大厨教学外链与快捷拉黑
+ * 展示 2 人（孕妇+妈妈）中晚两顿精准食材用量、山姆/盒马归属、一次做饭管两顿统筹指南、分步做法、大厨教学外链、重新编辑菜谱与快捷拉黑
  */
-export default function DishDetailModal({ dish, slotTitle, onClose, onBlacklistDish }) {
+export default function DishDetailModal({
+  dish,
+  slotTitle,
+  onClose,
+  onEditDish,
+  onBlacklistDish
+}) {
   if (!dish) return null;
 
   const links = getChefLinks(dish);
@@ -55,13 +62,29 @@ export default function DishDetailModal({ dish, slotTitle, onClose, onBlacklistD
               {dish.category} · 约 {dish.prepTimeMinutes || 25} 分钟 · 孕妇+妈妈 2人中晚两顿份量
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/80 hover:bg-white text-stone-500 hover:text-stone-800 flex items-center justify-center border border-stone-200/80 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onEditDish && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEditDish(dish);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#EC4899] text-white text-xs font-extrabold shadow-xs hover:opacity-95 cursor-pointer"
+                title="重新编辑这道菜的名称、食材克重、山姆/盒马归属或做法步骤"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>重新编辑</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-white/80 hover:bg-white text-stone-500 hover:text-stone-800 flex items-center justify-center border border-stone-200/80 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* 内容区 */}

@@ -699,9 +699,11 @@ export const BASE_SLOT_KEYS = ['meat', 'semi', 'veg', 'soup'];
 
 export function buildHydratedPlanFromConfig(
   dayConfigs = DEFAULT_WEEKDAY_CONFIG,
-  allDishes = SEED_DISHES_28
+  allDishes = SEED_DISHES_28,
+  lockedSlots = {}
 ) {
   const dishMap = new Map(allDishes.map((d) => [d.id, d]));
+  const locks = lockedSlots && typeof lockedSlots === 'object' ? lockedSlots : {};
 
   const days = DEFAULT_WEEKDAY_CONFIG.map((fallbackDay, idx) => {
     const existingDay =
@@ -713,10 +715,16 @@ export function buildHydratedPlanFromConfig(
     const resolvedIds = {};
     const activeSlotKeys = [];
 
-    // 1. 标准四菜槽位（支持被左滑删除 '__deleted__'）
+    // 1. 标准四菜槽位（支持锁菜 dishId 强制恢复，以及支持被左滑删除 '__deleted__'）
     BASE_SLOT_KEYS.forEach((slotKey) => {
+      const lockKey = `${fallbackDay.dayKey}:${slotKey}`;
+      const lockedVal = locks[lockKey];
       const val = rawMeals[slotKey];
-      if (val === '__deleted__') {
+
+      if (typeof lockedVal === 'string' && dishMap.has(lockedVal)) {
+        resolvedIds[slotKey] = lockedVal;
+        activeSlotKeys.push(slotKey);
+      } else if (val === '__deleted__') {
         resolvedIds[slotKey] = '__deleted__';
       } else if (val && dishMap.has(val)) {
         resolvedIds[slotKey] = val;
@@ -727,13 +735,24 @@ export function buildHydratedPlanFromConfig(
       }
     });
 
-    // 2. 用户通过「+ 增加新菜品」额外添加的动态槽位 (extra_*)
-    Object.keys(rawMeals).forEach((k) => {
-      if (k.startsWith('extra_') && rawMeals[k] && rawMeals[k] !== '__deleted__') {
-        if (dishMap.has(rawMeals[k])) {
-          resolvedIds[k] = rawMeals[k];
-          activeSlotKeys.push(k);
-        }
+    // 2. 用户通过「+ 增加新菜品」额外添加的动态槽位 (extra_*)，以及 lockedSlots 中记录的 extra_* 槽位
+    const extraKeysSet = new Set([
+      ...Object.keys(rawMeals).filter((k) => k.startsWith('extra_')),
+      ...Object.keys(locks)
+        .filter((lk) => lk.startsWith(`${fallbackDay.dayKey}:extra_`))
+        .map((lk) => lk.split(':')[1])
+    ]);
+
+    extraKeysSet.forEach((k) => {
+      const lockKey = `${fallbackDay.dayKey}:${k}`;
+      const lockedVal = locks[lockKey];
+      const rawVal = rawMeals[k];
+      if (rawVal === '__deleted__') return;
+      const candidateId =
+        typeof lockedVal === 'string' && dishMap.has(lockedVal) ? lockedVal : rawVal;
+      if (candidateId && dishMap.has(candidateId)) {
+        resolvedIds[k] = candidateId;
+        activeSlotKeys.push(k);
       }
     });
 

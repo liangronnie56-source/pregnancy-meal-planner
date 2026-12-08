@@ -1,5 +1,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { X, Search, PlusCircle, Check, Flame, Droplets, Sparkles, Globe, Loader2 } from 'lucide-react';
+import {
+  X,
+  Search,
+  PlusCircle,
+  Check,
+  Flame,
+  Droplets,
+  Sparkles,
+  Globe,
+  Loader2,
+  Edit3
+} from 'lucide-react';
 import {
   generateSmartRecipeByDishName,
   recommendStoreForIngredient
@@ -8,12 +19,13 @@ import { searchOnlineRecipeByDishName } from '../api/mealApi';
 
 const CATEGORY_TABS = [
   { key: 'current', label: '推荐当前同类别' },
-  { key: 'all', label: '全部 28+ 道菜库' },
-  { key: '补铁核心主荤', label: '🥩 补铁主荤 (8)' },
-  { key: '补钙高蛋白水产/豆蛋', label: '🦐 补钙水产豆蛋 (8)' },
-  { key: '适度重口开胃下饭菜', label: '🌶️ 开胃下饭 (4)' },
-  { key: '江浙时令绿叶/高钙素菜', label: '🥬 时令高钙素菜 (4)' },
-  { key: '滋补靓汤', label: '🍲 滋补靓汤 (4)' }
+  { key: 'custom', label: '✨ 我新增的菜' },
+  { key: 'all', label: '全部可用菜库' },
+  { key: '补铁核心主荤', label: '🥩 补铁主荤' },
+  { key: '补钙高蛋白水产/豆蛋', label: '🦐 补钙水产豆蛋' },
+  { key: '适度重口开胃下饭菜', label: '🌶️ 开胃下饭' },
+  { key: '江浙时令绿叶/高钙素菜', label: '🥬 时令高钙素菜' },
+  { key: '滋补靓汤', label: '🍲 滋补靓汤' }
 ];
 
 const SLOT_NAME_MAP = {
@@ -35,6 +47,7 @@ export default function DishPickerModal({
   allDishes = [],
   onClose,
   onSelectDish,
+  onEditDish,
   onCreateCustomDish
 }) {
   const [activeTab, setActiveTab] = useState('current');
@@ -97,7 +110,9 @@ export default function DishPickerModal({
   const filteredDishes = useMemo(() => {
     let list = allDishes;
     const isExtra = String(mealKey || '').startsWith('extra_');
-    if (activeTab === 'current' && !isExtra) {
+    if (activeTab === 'custom') {
+      list = list.filter((d) => String(d.id || '').startsWith('dish-custom-'));
+    } else if (activeTab === 'current' && !isExtra) {
       list = list.filter((d) => d.slotType === mealKey || (d.mealType || []).includes(mealKey));
     } else if (activeTab !== 'all' && activeTab !== 'current') {
       list = list.filter((d) => d.category === activeTab);
@@ -438,18 +453,42 @@ export default function DishPickerModal({
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <h4 className="text-xs sm:text-sm font-extrabold text-stone-800">
-                        {dish.name}
-                      </h4>
-                      {isCurrent ? (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rosewarm-500 text-white shrink-0">
-                          <Check className="w-3 h-3" /> 当前已选
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-bold text-rosewarm-600 bg-rosewarm-50 px-2 py-0.5 rounded-full shrink-0">
-                          点选替换
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h4 className="text-xs sm:text-sm font-extrabold text-stone-800">
+                          {dish.name}
+                        </h4>
+                        {String(dish.id || '').startsWith('dish-custom-') && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700">
+                            ✨ 我新增的菜
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onEditDish && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClose();
+                              onEditDish(dish);
+                            }}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white border border-purple-200 transition-colors cursor-pointer"
+                            title="重新编辑此菜品"
+                          >
+                            <Edit3 className="w-2.5 h-2.5" />
+                            <span>编辑</span>
+                          </button>
+                        )}
+                        {isCurrent ? (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rosewarm-500 text-white shrink-0">
+                            <Check className="w-3 h-3" /> 当前已选
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-rosewarm-600 bg-rosewarm-50 px-2 py-0.5 rounded-full shrink-0">
+                            点选替换
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1 mt-1.5">

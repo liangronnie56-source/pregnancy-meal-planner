@@ -125,13 +125,13 @@ export async function regenerateWeeklyPlan({
 }
 
 /**
- * 6.5 同步锁菜槽位状态至云端
+ * 6.5 同步锁菜槽位状态（及当前日期菜单）至云端
  * POST /api/plan/locks
  */
-export async function syncLockedSlots(lockedSlots = {}) {
+export async function syncLockedSlots(lockedSlots = {}, planDays) {
   return request('/plan/locks', {
     method: 'POST',
-    body: JSON.stringify({ lockedSlots })
+    body: JSON.stringify({ lockedSlots, planDays })
   });
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   ChefHat,
   Search,
@@ -30,6 +30,7 @@ import { searchOnlineRecipeByDishName } from '../api/mealApi';
 
 const CATEGORY_TABS = [
   { key: 'all', label: '全部可用菜库' },
+  { key: 'custom', label: '✨ 我新增的私房菜' },
   { key: '补铁核心主荤', label: '🥩 补铁核心主荤' },
   { key: '补钙高蛋白水产/豆蛋', label: '🦐 补钙水产/豆蛋' },
   { key: '适度重口开胃下饭菜', label: '🌶️ 适度重口开胃' },
@@ -92,7 +93,10 @@ export default function DishLibraryManager({
   onRestoreDish,
   onAddIngredientBlacklist,
   onRestoreIngredientBlacklist,
-  onOpenDetail
+  onOpenDetail,
+  modalOnly = false,
+  externalEditingDish = null,
+  onCloseExternalEditingDish
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchKw, setSearchKw] = useState('');
@@ -154,7 +158,9 @@ export default function DishLibraryManager({
       return blacklistedDishes;
     }
     let list = activeDishes;
-    if (activeCategory !== 'all') {
+    if (activeCategory === 'custom') {
+      list = list.filter((d) => String(d.id || '').startsWith('dish-custom-'));
+    } else if (activeCategory !== 'all') {
       list = list.filter((d) => d.category === activeCategory);
     }
     if (searchKw.trim()) {
@@ -215,6 +221,7 @@ export default function DishLibraryManager({
 
   // 打开编辑现有菜品弹窗
   const handleStartEdit = (dish) => {
+    if (!dish) return;
     const smartInfo = generateSmartRecipeByDishName(dish.name, dish.slotType);
     setEditingDish({
       ...dish,
@@ -239,6 +246,19 @@ export default function DishLibraryManager({
       })
     });
   };
+
+  const closeEditorModal = () => {
+    setEditingDish(null);
+    if (onCloseExternalEditingDish) {
+      onCloseExternalEditingDish();
+    }
+  };
+
+  useEffect(() => {
+    if (externalEditingDish) {
+      handleStartEdit(externalEditingDish);
+    }
+  }, [externalEditingDish]);
 
   const onlineSearchTimerRef = useRef(null);
   const [searchingOnline, setSearchingOnline] = useState(false);
@@ -419,7 +439,7 @@ export default function DishLibraryManager({
     } else {
       await onUpdateDish(editingDish.id, payload);
     }
-    setEditingDish(null);
+    closeEditorModal();
   };
 
   // 手动新增忌口食材黑名单
@@ -436,9 +456,11 @@ export default function DishLibraryManager({
   };
 
   return (
-    <div className="space-y-6">
-      {/* 顶部大厨美食库介绍与全局操作 (Apple 2024 Let Loose 艺术渐变风格) */}
-      <section className="relative overflow-hidden bg-white/95 rounded-[28px] border border-[#EAE6DF] shadow-[0_4px_20px_rgba(0,0,0,0.03)] p-5 sm:p-6">
+    <div className={modalOnly ? '' : 'space-y-6'}>
+      {!modalOnly && (
+        <>
+          {/* 顶部大厨美食库介绍与全局操作 (Apple 2024 Let Loose 艺术渐变风格) */}
+          <section className="relative overflow-hidden bg-white/95 rounded-[28px] border border-[#EAE6DF] shadow-[0_4px_20px_rgba(0,0,0,0.03)] p-5 sm:p-6">
         <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#8B5CF6] via-[#F43F5E] via-[#F59E0B] to-[#22C55E]" />
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5">
@@ -856,6 +878,8 @@ export default function DishLibraryManager({
           })}
         </div>
       )}
+        </>
+      )}
 
       {/* ================================================================= */}
       {/* 弹窗 1：拒绝菜品 + 可选同时拒绝食材确认框                         */}
@@ -881,7 +905,7 @@ export default function DishLibraryManager({
             <div className="bg-gradient-to-r from-rosewarm-50 via-amber-50/50 to-rosewarm-50 px-5 py-4 border-b border-rosewarm-100 flex items-center justify-between">
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-stone-800">
-                  {editingDish.isNew ? '➕ 新增私房大厨菜谱' : `✏️ 编辑菜谱：${editingDish.name}`}
+                  {editingDish.isNew ? '➕ 新增私房大厨菜谱' : `✏️ 重新编辑菜谱：${editingDish.name}`}
                 </h3>
                 <p className="text-xs text-stone-500">
                   输入菜名即可自动推荐山姆/盒马食材归属、检索生成热门大厨做法与食谱网站链接
@@ -889,7 +913,7 @@ export default function DishLibraryManager({
               </div>
               <button
                 type="button"
-                onClick={() => setEditingDish(null)}
+                onClick={closeEditorModal}
                 className="w-8 h-8 rounded-full bg-white text-stone-500 hover:text-stone-800 flex items-center justify-center border border-stone-200 cursor-pointer"
                 title="关闭弹窗"
               >
@@ -1088,6 +1112,7 @@ export default function DishLibraryManager({
                     onClick={() =>
                       setEditingDish({
                         ...editingDish,
+                        userEditedIngredients: true,
                         ingredients: [
                           ...(editingDish.ingredients || []),
                           {
@@ -1134,7 +1159,11 @@ export default function DishLibraryManager({
                               unit: rawVal.trim() ? rec.unit : next[idx].unit,
                               recommendReason: rec.reason
                             };
-                            setEditingDish({ ...editingDish, ingredients: next });
+                            setEditingDish({
+                              ...editingDish,
+                              userEditedIngredients: true,
+                              ingredients: next
+                            });
                           }}
                           className="col-span-5 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs font-medium focus:outline-none focus:border-rosewarm-500"
                         />
@@ -1151,7 +1180,11 @@ export default function DishLibraryManager({
                               ...next[idx],
                               amount: e.target.value === '' ? '' : Number(e.target.value)
                             };
-                            setEditingDish({ ...editingDish, ingredients: next });
+                            setEditingDish({
+                              ...editingDish,
+                              userEditedIngredients: true,
+                              ingredients: next
+                            });
                           }}
                           className="col-span-2 px-2 py-1.5 rounded-xl border border-stone-200 text-xs text-center font-bold"
                         />
@@ -1165,7 +1198,11 @@ export default function DishLibraryManager({
                           onChange={(e) => {
                             const next = [...editingDish.ingredients];
                             next[idx] = { ...next[idx], unit: e.target.value };
-                            setEditingDish({ ...editingDish, ingredients: next });
+                            setEditingDish({
+                              ...editingDish,
+                              userEditedIngredients: true,
+                              ingredients: next
+                            });
                           }}
                           className="col-span-2 px-2 py-1.5 rounded-xl border border-stone-200 text-xs text-center"
                         />
@@ -1183,7 +1220,11 @@ export default function DishLibraryManager({
                                   ? '鲜蔬豆品'
                                   : '调味辅料'
                             };
-                            setEditingDish({ ...editingDish, ingredients: next });
+                            setEditingDish({
+                              ...editingDish,
+                              userEditedIngredients: true,
+                              ingredients: next
+                            });
                           }}
                           className={`col-span-2 px-2 py-1.5 rounded-xl border text-xs font-extrabold ${
                             ing.store === '山姆'
@@ -1201,7 +1242,11 @@ export default function DishLibraryManager({
                           type="button"
                           onClick={() => {
                             const next = editingDish.ingredients.filter((_, i) => i !== idx);
-                            setEditingDish({ ...editingDish, ingredients: next });
+                            setEditingDish({
+                              ...editingDish,
+                              userEditedIngredients: true,
+                              ingredients: next
+                            });
                           }}
                           className="col-span-1 text-stone-400 hover:text-red-500 flex justify-center cursor-pointer"
                           title="删除该项食材"
@@ -1406,7 +1451,7 @@ export default function DishLibraryManager({
               <div className="flex items-center gap-2 ml-auto">
                 <button
                   type="button"
-                  onClick={() => setEditingDish(null)}
+                  onClick={closeEditorModal}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-stone-200 text-stone-600 cursor-pointer"
                 >
                   取消

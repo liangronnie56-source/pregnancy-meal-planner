@@ -228,17 +228,24 @@ function normalizeRawDayMeals(rawMeals = {}, dishes = seedDishes, dayIndex = 0) 
   };
 }
 
-function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
+function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap, lockedSlots = {}) {
   const mealsDetailed = {};
   const finalMeals = {};
   const activeSlotKeys = [];
   let totalIronMg = 0;
   let totalCalciumMg = 0;
   let totalCalories = 0;
+  const locks = lockedSlots && typeof lockedSlots === 'object' ? lockedSlots : {};
 
   MEAL_TYPES.forEach(({ key, shortLabel, label, desc, scheduleHint }) => {
-    const dishId = mealIds[key];
-    if (dishId === '__deleted__') {
+    const lockKey = `${dayInfo.key}:${key}`;
+    const lockedVal = locks[lockKey];
+    const dishId =
+      typeof lockedVal === 'string' && dishMap.has(lockedVal)
+        ? lockedVal
+        : mealIds[key];
+
+    if (dishId === '__deleted__' && !(typeof lockedVal === 'string' && dishMap.has(lockedVal))) {
       finalMeals[key] = '__deleted__';
       return;
     }
@@ -264,26 +271,37 @@ function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
     totalCalories += Number(dish.calories || 0);
   });
 
-  // 处理用户通过「+ 增加新菜品」额外添加的 extra_* 槽位
-  Object.keys(mealIds || {}).forEach(k => {
-    if (k.startsWith('extra_') && mealIds[k] && mealIds[k] !== '__deleted__') {
-      const dish = dishMap.get(mealIds[k]);
-      if (dish) {
-        finalMeals[k] = dish.id;
-        activeSlotKeys.push(k);
-        mealsDetailed[k] = {
-          mealKey: k,
-          shortLabel: '✨ 加菜',
-          mealLabel: '✨ 营养加菜 / 特色菜',
-          mealDesc: '家庭加菜调剂 · 丰富营养',
-          scheduleHint: '随正餐同享',
-          dishId: dish.id,
-          dish
-        };
-        totalIronMg += Number(dish.ironMg || 0);
-        totalCalciumMg += Number(dish.calciumMg || 0);
-        totalCalories += Number(dish.calories || 0);
-      }
+  // 处理用户通过「+ 增加新菜品」额外添加的 extra_* 槽位（含锁菜记录中的 extra_*）
+  const extraKeysSet = new Set([
+    ...Object.keys(mealIds || {}).filter(k => k.startsWith('extra_')),
+    ...Object.keys(locks)
+      .filter(lk => lk.startsWith(`${dayInfo.key}:extra_`))
+      .map(lk => lk.split(':')[1])
+  ]);
+
+  extraKeysSet.forEach(k => {
+    const lockKey = `${dayInfo.key}:${k}`;
+    const lockedVal = locks[lockKey];
+    const rawVal = mealIds?.[k];
+    if (rawVal === '__deleted__') return;
+    const targetId =
+      typeof lockedVal === 'string' && dishMap.has(lockedVal) ? lockedVal : rawVal;
+    const dish = dishMap.get(targetId);
+    if (dish) {
+      finalMeals[k] = dish.id;
+      activeSlotKeys.push(k);
+      mealsDetailed[k] = {
+        mealKey: k,
+        shortLabel: '✨ 加菜',
+        mealLabel: '✨ 营养加菜 / 特色菜',
+        mealDesc: '家庭加菜调剂 · 丰富营养',
+        scheduleHint: '随正餐同享',
+        dishId: dish.id,
+        dish
+      };
+      totalIronMg += Number(dish.ironMg || 0);
+      totalCalciumMg += Number(dish.calciumMg || 0);
+      totalCalories += Number(dish.calories || 0);
     }
   });
 
@@ -311,7 +329,7 @@ function enrichDayPlan(dayInfo, dayIndex, mealIds, dishMap) {
   };
 }
 
-function hydrateWeeklyPlan(rawPlan, dishes = seedDishes) {
+function hydrateWeeklyPlan(rawPlan, dishes = seedDishes, lockedSlots = {}) {
   const dishMap = new Map(dishes.map(d => [d.id, d]));
 
   const isLegacy =
@@ -330,7 +348,7 @@ function hydrateWeeklyPlan(rawPlan, dishes = seedDishes) {
       basePlan.days[idx] ||
       {};
     const normalizedMeals = normalizeRawDayMeals(existingDay.meals, dishes, idx);
-    return enrichDayPlan(dayInfo, idx, normalizedMeals, dishMap);
+    return enrichDayPlan(dayInfo, idx, normalizedMeals, dishMap, lockedSlots);
   });
 
   const totalWeekIron = days.reduce((acc, d) => acc + d.nutrition.ironMg, 0);
@@ -630,7 +648,7 @@ function parseRawStateObject(raw = {}) {
   const mergedDishes = [...seedDishes, ...customDishes].map(d =>
     editedDishesMap[d.id] ? { ...d, ...editedDishesMap[d.id], id: d.id } : d
   );
-  const plan = hydrateWeeklyPlan(raw.plan, mergedDishes);
+  const plan = hydrateWeeklyPlan(raw.plan, mergedDishes, lockedSlots);
   return {
     customDishes,
     editedDishesMap,
@@ -640,6 +658,7 @@ function parseRawStateObject(raw = {}) {
     lockedSlots,
     plan,
     checkedItems: raw.checkedItems || {},
+    isDefaultUninitialized: Boolean(raw.isDefaultUninitialized),
     updatedAt: raw.updatedAt || new Date().toISOString()
   };
 }
@@ -665,6 +684,7 @@ function serializeState(state) {
       lockedSlots: state.lockedSlots || {},
       plan: compactPlan,
       checkedItems: state.checkedItems || {},
+      isDefaultUninitialized: Boolean(state.isDefaultUninitialized),
       updatedAt: state.updatedAt || new Date().toISOString()
     },
     null,
@@ -777,7 +797,7 @@ function loadState() {
     console.error('Failed to read plannerState.json, initializing fresh state:', err.message);
   }
 
-  const initialPlan = hydrateWeeklyPlan(generateSmartWeeklyPlan(seedDishes), seedDishes);
+  const initialPlan = hydrateWeeklyPlan(generateSmartWeeklyPlan(seedDishes), seedDishes, {});
   const initialState = {
     customDishes: [],
     editedDishesMap: {},
@@ -787,9 +807,11 @@ function loadState() {
     lockedSlots: {},
     plan: initialPlan,
     checkedItems: {},
-    updatedAt: new Date().toISOString()
+    // 冷启动空状态标记：updatedAt 设为 1970，绝不覆盖客户端浏览器已有的锁菜或新增菜品，反而由客户端自动恢复
+    isDefaultUninitialized: true,
+    updatedAt: '1970-01-01T00:00:00.000Z'
   };
-  saveState(initialState, { skipGistSync: true });
+  saveState(initialState, { skipGistSync: true, preserveTimestamp: true });
   return initialState;
 }
 
@@ -797,6 +819,7 @@ function saveState(state, options = {}) {
   ensureDataDir();
   if (!options.preserveTimestamp) {
     state.updatedAt = new Date().toISOString();
+    state.isDefaultUninitialized = false;
   }
   const serialized = serializeState(state);
   try {
@@ -901,12 +924,17 @@ function replaceAnyBlacklistedDishesInPlan(explicitBlockedDishId = null) {
 
 function buildFullStatePayload() {
   const allDishesForHydration = getAllDishes(true);
-  const hydratedPlan = hydrateWeeklyPlan(appState.plan, allDishesForHydration);
+  const hydratedPlan = hydrateWeeklyPlan(
+    appState.plan,
+    allDishesForHydration,
+    appState.lockedSlots
+  );
   appState.plan = hydratedPlan;
   const shoppingList = buildShoppingList(hydratedPlan, appState.checkedItems);
 
   return {
     updatedAt: appState.updatedAt,
+    isDefaultUninitialized: Boolean(appState.isDefaultUninitialized),
     plan: hydratedPlan,
     shoppingList,
     customDishes: appState.customDishes || [],
@@ -946,7 +974,7 @@ app.get('/api/state', (req, res) => {
   res.json(buildFullStatePayload());
 });
 
-// 1.6 多端双向合并与强制推送同步接口（将某台电脑/手机本地已有的自定义菜品、黑名单、锁菜等合并同步到云端服务器）
+// 1.6 多端双向合并与强制推送同步接口（将某台电脑/手机本地已有的自定义菜品、编辑覆写、黑名单、锁菜与排菜计划完整同步到云端服务器）
 app.post('/api/state/sync', (req, res) => {
   const {
     customDishes,
@@ -956,24 +984,26 @@ app.post('/api/state/sync', (req, res) => {
     fridgeInventory,
     lockedSlots,
     checkedItems,
-    planDays
+    planDays,
+    forceRestorePlan
   } = req.body || {};
 
+  const wasUninitialized = Boolean(appState.isDefaultUninitialized);
   let changed = false;
 
-  // 合并自定义私房菜（按 id 去重合并，防止多端新增菜品互相覆盖）
+  // 1. 合并自定义私房菜（按 id 去重并支持更新已修改的自定义菜）
   if (Array.isArray(customDishes) && customDishes.length > 0) {
-    const existingIds = new Set((appState.customDishes || []).map(d => d.id));
+    const mapById = new Map((appState.customDishes || []).map(d => [d.id, d]));
     customDishes.forEach(d => {
-      if (d && d.id && d.name && !existingIds.has(d.id)) {
-        appState.customDishes.push(d);
-        existingIds.add(d.id);
+      if (d && d.id && d.name) {
+        mapById.set(d.id, { ...(mapById.get(d.id) || {}), ...d });
         changed = true;
       }
     });
+    appState.customDishes = Array.from(mapById.values());
   }
 
-  // 合并编辑过的菜品覆写
+  // 2. 合并编辑过的菜品覆写
   if (editedDishesMap && typeof editedDishesMap === 'object' && Object.keys(editedDishesMap).length > 0) {
     appState.editedDishesMap = {
       ...(appState.editedDishesMap || {}),
@@ -982,7 +1012,7 @@ app.post('/api/state/sync', (req, res) => {
     changed = true;
   }
 
-  // 合并菜品黑名单
+  // 3. 合并菜品黑名单
   if (blacklistMap && typeof blacklistMap === 'object' && Object.keys(blacklistMap).length > 0) {
     appState.blacklist = {
       ...(appState.blacklist || {}),
@@ -991,7 +1021,7 @@ app.post('/api/state/sync', (req, res) => {
     changed = true;
   }
 
-  // 合并食材黑名单
+  // 4. 合并食材黑名单
   if (ingredientBlacklist && typeof ingredientBlacklist === 'object' && Object.keys(ingredientBlacklist).length > 0) {
     appState.ingredientBlacklist = {
       ...(appState.ingredientBlacklist || {}),
@@ -1000,21 +1030,22 @@ app.post('/api/state/sync', (req, res) => {
     changed = true;
   }
 
-  // 合并冰箱库存
+  // 5. 合并冰箱库存
   if (Array.isArray(fridgeInventory) && fridgeInventory.length > 0 && (!appState.fridgeInventory || appState.fridgeInventory.length === 0)) {
     appState.fridgeInventory = fridgeInventory;
     changed = true;
   }
 
-  // 合并锁菜状态
-  if (lockedSlots && typeof lockedSlots === 'object') {
-    if (Object.keys(lockedSlots).length > 0 && Object.keys(appState.lockedSlots || {}).length === 0) {
-      appState.lockedSlots = lockedSlots;
-      changed = true;
-    }
+  // 6. 合并锁菜状态（保留所有已锁槽位及其绑定的 dishId）
+  if (lockedSlots && typeof lockedSlots === 'object' && Object.keys(lockedSlots).length > 0) {
+    appState.lockedSlots = {
+      ...(appState.lockedSlots || {}),
+      ...lockedSlots
+    };
+    changed = true;
   }
 
-  // 合并采购勾选
+  // 7. 合并采购勾选
   if (checkedItems && typeof checkedItems === 'object' && Object.keys(checkedItems).length > 0) {
     appState.checkedItems = {
       ...(appState.checkedItems || {}),
@@ -1023,14 +1054,41 @@ app.post('/api/state/sync', (req, res) => {
     changed = true;
   }
 
-  if (Array.isArray(planDays) && planDays.length > 0 && (!appState.plan || !appState.plan.days)) {
-    appState.plan = hydrateWeeklyPlan({ days: planDays }, getAllDishes(true));
-    changed = true;
+  // 8. 合并排菜计划：若服务端刚冷启动 (wasUninitialized) 或客户端显式要求恢复 (forceRestorePlan)，完整采用客户端排菜；否则将客户端锁定的菜与 extra_* 加菜合并进服务端计划
+  if (Array.isArray(planDays) && planDays.length > 0) {
+    if (wasUninitialized || forceRestorePlan) {
+      appState.plan = hydrateWeeklyPlan(
+        { days: planDays },
+        getAllDishes(true),
+        appState.lockedSlots
+      );
+      changed = true;
+    } else if (appState.plan && Array.isArray(appState.plan.days)) {
+      planDays.forEach((clientDay, idx) => {
+        const srvDay =
+          appState.plan.days.find(d => d.dayKey === clientDay.dayKey) ||
+          appState.plan.days[idx];
+        if (!srvDay || !clientDay?.meals) return;
+        Object.keys(clientDay.meals).forEach(slotKey => {
+          const lockKey = `${srvDay.dayKey}:${slotKey}`;
+          const isExtra = slotKey.startsWith('extra_');
+          const isLocked = Boolean(appState.lockedSlots?.[lockKey]);
+          if ((isLocked || isExtra) && clientDay.meals[slotKey]) {
+            srvDay.meals[slotKey] = clientDay.meals[slotKey];
+            changed = true;
+          }
+        });
+      });
+    }
   }
 
   if (changed) {
     replaceAnyBlacklistedDishesInPlan();
-    appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
+    appState.plan = hydrateWeeklyPlan(
+      appState.plan,
+      getAllDishes(true),
+      appState.lockedSlots
+    );
     saveState(appState);
   }
 
@@ -1084,16 +1142,10 @@ app.get('/api/dishes', (req, res) => {
   });
 });
 
-// 编辑更新任意菜品（支持修改菜名、食材克重、山姆/盒马渠道、大厨做法、营养标签、外部食谱链接等）
+// 编辑更新任意菜品（支持修改原有28道菜或任意已添加的新私房菜，若服务端尚未收录该自定义菜则自动收录更新）
 app.put('/api/dishes/:id', (req, res) => {
   const { id } = req.params;
   const updates = req.body || {};
-  const allWithBlacklist = getAllDishes(true);
-  const target = allWithBlacklist.find(d => d.id === id);
-
-  if (!target) {
-    return res.status(404).json({ error: `未找到菜品 ID: ${id}` });
-  }
 
   if (!appState.editedDishesMap) appState.editedDishesMap = {};
   appState.editedDishesMap[id] = {
@@ -1102,7 +1154,7 @@ app.put('/api/dishes/:id', (req, res) => {
     id
   };
 
-  // 如果也是自定义菜品，同步更新 customDishes
+  // 如果也是自定义菜品（或以 dish-custom- 开头），同步更新或自动收录进 customDishes
   const customIdx = (appState.customDishes || []).findIndex(d => d.id === id);
   if (customIdx >= 0) {
     appState.customDishes[customIdx] = {
@@ -1110,12 +1162,34 @@ app.put('/api/dishes/:id', (req, res) => {
       ...updates,
       id
     };
+  } else if (String(id).startsWith('dish-custom-') && updates.name) {
+    appState.customDishes.push({
+      id,
+      slotType: updates.slotType || 'meat',
+      mealType: [updates.slotType || 'meat', 'lunch', 'dinner'],
+      category: updates.category || '补铁核心主荤',
+      groupBadge: `✨ ${updates.category || '私房定制'}`,
+      nutritionBadges: updates.nutritionBadges || ['🩸 高能补铁', '🦴 高钙好吸收'],
+      tags: ['家庭私房', '2人中晚两顿'],
+      ironMg: Number(updates.ironMg) || 5.0,
+      calciumMg: Number(updates.calciumMg) || 200,
+      calories: 340,
+      prepTimeMinutes: Number(updates.prepTimeMinutes) || 25,
+      ...updates
+    });
   }
 
-  appState.plan = hydrateWeeklyPlan(appState.plan, getAllDishes(true));
+  appState.plan = hydrateWeeklyPlan(
+    appState.plan,
+    getAllDishes(true),
+    appState.lockedSlots
+  );
   saveState(appState);
 
-  const updatedDish = getAllDishes(true).find(d => d.id === id);
+  const updatedDish = getAllDishes(true).find(d => d.id === id) || {
+    ...updates,
+    id
+  };
   res.json({
     message: `已保存对「${updatedDish.name}」的修改`,
     updatedAt: appState.updatedAt,
@@ -1422,16 +1496,30 @@ const handleGeneratePlan = (req, res) => {
 app.post('/api/plan/generate', handleGeneratePlan);
 app.post('/api/weekly-plan/generate', handleGeneratePlan);
 
-// 4.5 同步锁菜槽位状态（支持家人多端同步查看哪些菜已被锁定）
+// 4.5 同步锁菜槽位状态（支持家人多端同步查看哪些菜已被锁定，同时把锁定的具体菜品写入对应日期槽位）
 app.post('/api/plan/locks', (req, res) => {
-  const { lockedSlots } = req.body || {};
+  const { lockedSlots, planDays } = req.body || {};
   if (lockedSlots && typeof lockedSlots === 'object') {
     appState.lockedSlots = lockedSlots;
+    if (Array.isArray(planDays) && planDays.length > 0) {
+      appState.plan = hydrateWeeklyPlan(
+        { days: planDays },
+        getAllDishes(true),
+        appState.lockedSlots
+      );
+    } else {
+      appState.plan = hydrateWeeklyPlan(
+        appState.plan,
+        getAllDishes(true),
+        appState.lockedSlots
+      );
+    }
     saveState(appState);
   }
   res.json({
     updatedAt: appState.updatedAt,
-    lockedSlots: appState.lockedSlots || {}
+    lockedSlots: appState.lockedSlots || {},
+    plan: appState.plan
   });
 });
 
